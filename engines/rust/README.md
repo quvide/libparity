@@ -47,15 +47,13 @@ analysis.tech_counts; // indexed by TechCategory
 From the repository root:
 
 ```sh
-./run.py check rust --out corpus/rust.ndjson.gz
+./run.py check rust
 ```
 
-Expected: `4686/4686 agree`. A subset:
+Expected: every case agrees (`.results/<corpus>/rust.ndjson.gz` holds the results). A subset:
 
 ```sh
-zcat corpus/inputs.ndjson.gz | head -50 | gzip > corpus/in50.gz
-zcat corpus/reference.ndjson.gz | head -50 | gzip > corpus/ref50.gz
-./run.py check rust --in corpus/in50.gz --ref corpus/ref50.gz --out corpus/rust50.ndjson.gz
+./run.py check rust --sample 50
 ```
 
 ## Porting notes

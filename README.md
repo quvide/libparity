@@ -111,5 +111,8 @@ Many fixtures are short excerpts of published charts, adapted into the fixture f
 These files credit the author in each fixture's header comment.
 The excerpts are not covered by the licenses beyond what their authors permit.
 
+The sample corpus (`corpus/public`) is note data from the songs bundled with StepMania 5, which its README places under a Creative Commons non-commercial license.
+It is not covered by the licenses here.
+
 Other contents are licensed under the [Mozilla Public License 2.0](LICENSE).
 

@@ -13,20 +13,23 @@ import { createProgress, Progress } from "../tests/progress"
 
 // import.meta.dirname: node >= 20.11, the minimum in run.py's dependencies(); keep in sync
 const root = path.resolve(import.meta.dirname, "../../..")
-const corpusDir = path.join(root, "corpus")
+// keep the layout in sync with run.py's Corpus
+const corpus = process.env.LIBPARITY_CORPUS || "public"
 const defaults = {
-  inputs: path.join(corpusDir, "inputs.ndjson.gz"),
-  reference: path.join(corpusDir, "reference.ndjson.gz"),
+  inputs: path.join(root, "corpus", corpus, "inputs.ndjson.gz"),
+  reference: path.join(root, ".results", corpus, "reference.ndjson.gz"),
 }
+const resultsDir = path.dirname(defaults.reference)
 
 const defaultHeapMb = (jobs: number) =>
   Math.min(4096, Math.floor((os.totalmem() * 0.7) / jobs / 2 ** 20))
 
 const usage = `usage:
   conformance extract <songsDir>... [--out FILE] [--steps-type T]
-      cases from every .ssc/.sm under the dirs (default out: corpus/inputs.ndjson.gz)
+      cases from every .ssc/.sm under the dirs (default out: corpus/<corpus>/inputs.ndjson.gz),
+      the first of the charts that share a chart hash
   conformance reference [--in FILE] [--out FILE] [--sample N] [-j N] [--heap MB] [--incremental] [--counts]
-      run the TS engine over the cases (default out: corpus/reference.ndjson.gz) with
+      run the TS engine over the cases (default out: .results/<corpus>/reference.ndjson.gz) with
       computeBatch(), compute() with --incremental or analyzeCounts() with --counts;
       a case that fails or exceeds the per-worker heap is recorded as an error
   conformance serve [--incremental] [--counts]
@@ -40,8 +43,9 @@ const usage = `usage:
       the TS engine's public constants and edge cases as JSON (describe.ts)
   conformance check-api -- <command...>
       run a port with --describe and compare it with the TS engine's
-  --sample N: only the N cases with the lowest hash of their id, the same
-      cases on every run; diff compares only those`
+  <corpus> is $LIBPARITY_CORPUS, default public
+  --sample N: only the N cases with the lowest chart hash, the same cases on
+      every run and in every corpus that has them; diff compares only those`
 
 function simfiles(dir: string): string[] {
   const out: string[] = []
@@ -68,10 +72,13 @@ function toCaseNote(n: ReturnType<typeof loadSimfileCharts>[number]["notes"][num
 }
 
 async function extract(dirs: string[], out: string, stepsType: string) {
-  fs.mkdirSync(path.dirname(out), { recursive: true })
   const writer = writeLines(out)
   let cases = 0
   let failed = 0
+  // the same chart in several packs; the hash leaves out offsets and stops, which rarely matter here
+  const seen = new Set<string>()
+  let duplicates = 0
+  let warned = 0
   for (const dir of dirs) {
     const base = path.basename(path.resolve(dir))
     for (const file of simfiles(dir)) {
@@ -85,15 +92,27 @@ async function extract(dirs: string[], out: string, stepsType: string) {
       }
       for (const [i, chart] of charts.entries()) {
         if (!chart.notes.length) continue
+        if (seen.has(chart.hash)) {
+          duplicates++
+          continue
+        }
+        seen.add(chart.hash)
+        for (const w of chart.warnings) console.error(`${file} [${chart.difficulty}]: warning: ${w}`)
+        warned += chart.warnings.length ? 1 : 0
         const id = `${base}/${path.relative(dir, file)}#${i}:${chart.difficulty}`
-        const c: Case = { id, stepsType, notes: chart.notes.map(toCaseNote) }
+        const c: Case = { id, hash: chart.hash, stepsType, notes: chart.notes.map(toCaseNote) }
         await writer.write(JSON.stringify(c))
         cases++
       }
     }
   }
   await writer.close()
-  console.error(`${cases} cases -> ${out}${failed ? ` (${failed} files failed to load)` : ""}`)
+  const notes = [
+    duplicates && `${duplicates} duplicate charts skipped`,
+    warned && `${warned} cases with warnings`,
+    failed && `${failed} files failed to load`,
+  ]
+  console.error(`${cases} cases -> ${out}${notes.some(Boolean) ? ` (${notes.filter(Boolean).join(", ")})` : ""}`)
 }
 
 type Cases = (() => AsyncIterable<string>) & { count?: () => Promise<number> }
@@ -105,7 +124,8 @@ function caseProgress(task: string, cases: Cases): Progress {
   return progress
 }
 
-const caseId = (line: string) => JSON.parse(/^\{"id":("(?:[^"\\]|\\.)*")/.exec(line)![1]) as string
+const caseHead = /^\{"id":("(?:[^"\\]|\\.)*")(?:,"hash":"([0-9a-f]+)")?/
+const caseId = (line: string) => JSON.parse(caseHead.exec(line)![1]) as string
 
 function fnv1a(text: string) {
   let h = 0x811c9dc5
@@ -113,13 +133,17 @@ function fnv1a(text: string) {
   return h >>> 0
 }
 
+// ranked by chart hash, so corpora built from different song folders share their sample;
+// cases without one (inputs from before the hash) rank by their id
 async function sampleIds(input: string, size: number): Promise<Set<string>> {
-  const ranked: [number, string][] = []
+  const ranked: [string, string][] = []
   for await (const line of readLines(input)) {
-    const id = caseId(line)
-    ranked.push([fnv1a(id), id])
+    const [, quotedId, hash] = caseHead.exec(line)!
+    const id = JSON.parse(quotedId) as string
+    ranked.push([hash ?? fnv1a(id).toString(16).padStart(8, "0"), id])
   }
-  ranked.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  ranked.sort((a, b) => order(a[0], b[0]) || order(a[1], b[1]))
   return new Set(ranked.slice(0, size).map(([, id]) => id))
 }
 
@@ -328,7 +352,7 @@ async function main() {
       return serve(!values.incremental, !!values.counts)
     case "check": {
       if (!command.length) break
-      const out = values.out ?? path.join(corpusDir, `${path.basename(command[0])}${values.counts ? "-counts" : ""}.ndjson.gz`)
+      const out = values.out ?? path.join(resultsDir, `${path.basename(path.dirname(command[0]))}${values.counts ? "-counts" : ""}.ndjson.gz`)
       const portCommand = values.counts ? [...command, "--counts"] : command
       await runPort(portCommand, sampledCases(values.in!, sample), out)
       process.exitCode = await diff(values.ref!, out, values.in!, limit, sample, !!values.counts)

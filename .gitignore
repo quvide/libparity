@@ -1,5 +1,8 @@
 /.logs/
-/corpus/
+/.results/
+/corpus/*
+!/corpus/README.md
+!/corpus/public/
 /engines/cpp/build/
 /engines/rust/target/
 /engines/typescript/.tmp-fixture-ssc/

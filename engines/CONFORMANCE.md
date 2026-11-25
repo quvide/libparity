@@ -6,9 +6,9 @@ when it produces the same result as the reference for every case in the corpus.
 ## Workflow
 
 ```sh
-./run.py corpus extract ~/Songs ~/MorePacks  # corpus/inputs.ndjson.gz
-./run.py corpus reference                    # corpus/reference.ndjson.gz
+./run.py corpus reference                    # .results/public/reference.ndjson.gz
 ./run.py check rust                          # build and run engines/rust/run, diff against the reference
+./run.py --corpus local corpus extract ~/Songs ~/MorePacks  # corpus/local/inputs.ndjson.gz
 ./run.py corpus diff expected.ndjson actual.ndjson  # diff two result files
 ./run.py test                                # typecheck, fixtures, every port's API and corpus check, counts checks
 ```
@@ -22,12 +22,12 @@ protocol.
 Rerun `corpus reference` after every engine change. It uses `computeBatch()`
 (the default; `--incremental` uses `compute()`), which gives the same result as `compute()` with far less memory and
 is the only way to cover marathon charts. After an engine change, confirm that
-the two still agree (`./run.py corpus reference --incremental --out corpus/incremental.ndjson.gz`,
+the two still agree (`./run.py corpus reference --incremental --out .results/incremental.ndjson.gz`,
 then `corpus diff`). Cases that exceed the
 per-worker heap (`--heap`, `-j`) are retried one at a time with most of the
 machine's memory. A case that still fails is recorded as `{"id", "error"}` and
-skipped by `diff`. The corpus is built from local song
-folders and is not committed. `./run.py shell tsx engines/typescript/conformance/cli.ts check -- tsx engines/typescript/conformance/cli.ts serve` runs
+skipped by `diff`. `--corpus NAME` picks the corpus; only `corpus/public` is
+committed (see `corpus/README.md`). `./run.py shell tsx engines/typescript/conformance/cli.ts check -- tsx engines/typescript/conformance/cli.ts serve` runs
 the reference through the port protocol and must always agree.
 
 `./run.py test` also checks `analyzeCounts` in every engine (`counts-ts`,
@@ -62,12 +62,13 @@ compares it with the reference's, value by value; `./run.py test` and
 ## Case
 
 ```json
-{"id": "pack/song/song.ssc#2:Hard", "stepsType": "dance-single",
+{"id": "pack/song/song.ssc#2:Hard", "hash": "5dd5923ed8be785c", "stepsType": "dance-single",
  "notes": [{"beat": 4, "col": 0, "type": "Tap", "second": 1.875},
            {"beat": 4.5, "col": 2, "type": "Hold", "second": 2.0625, "hold": 1.5},
            {"beat": 6, "col": 1, "type": "Mine", "second": 2.8125, "fake": true}]}
 ```
 
+- `hash` is the GrooveStats chart hash of the simfile chart; ports ignore it.
 - `stepsType` is a supported steps type (`dance-single`). A case with any other
   steps type is an error.
 - `notes` are sorted by beat, then column. Seconds are precomputed, so a port never

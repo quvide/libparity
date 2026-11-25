@@ -27,6 +27,8 @@ export interface CaseNote {
 
 export interface Case {
   id: string
+  /** GrooveStats chart hash; absent in inputs extracted before it was added */
+  hash?: string
   stepsType: string
   notes: CaseNote[]
 }

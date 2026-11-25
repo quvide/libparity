@@ -59,7 +59,7 @@ subproject, libparity leaves `CMAKE_BUILD_TYPE` alone and does not build
 ## Check
 
 ```sh
-./run.py check cpp --out corpus/cpp.ndjson.gz
+./run.py check cpp
 ```
 
 `parity-conform -j N` sets the number of worker threads (default: all cores).

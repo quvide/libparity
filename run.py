@@ -7,6 +7,7 @@ Python 3.9+ (keep in sync with cmd_deps), standard library only.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Callable, Optional, Sequence
 
@@ -23,18 +25,36 @@ LOGS = ROOT / ".logs"
 TS = ROOT / "engines" / "typescript"
 PORTS = ROOT / "engines"
 PARITY_CLI = TS / "tests" / "cli.ts"
-REFERENCE = str(ROOT / "corpus" / "reference.ndjson.gz")
 CONFORM_CLI = TS / "conformance" / "cli.ts"
+
+
+@dataclass(frozen=True)
+class Corpus:
+    """corpus/<name>/inputs.ndjson.gz, with what is computed from it in .results/<name>/.
+    Keep the layout in sync with engines/typescript/conformance/cli.ts."""
+    name: str
+
+    @property
+    def inputs(self) -> str:
+        return str(ROOT / "corpus" / self.name / "inputs.ndjson.gz")
+
+    def result(self, name: str) -> str:
+        return str(ROOT / ".results" / self.name / f"{name}.ndjson.gz")
+
+    @property
+    def reference(self) -> str:
+        return self.result("reference")
+
+    def args(self) -> list[str]:
+        """--in and --ref for the conformance CLI"""
+        return ["--in", self.inputs, "--ref", self.reference]
+
 
 EPILOG = """\
 After an engine change, run `test`: it runs every step, prints one line per
 step and exits non-zero if any failed.
 
-Commands use the host's toolchains. container/run.py runs them in a container
-(podman, else docker) that has every dependency: container/run.py test.
-
-Each run is logged, without colours, to .logs/<step>.log (typecheck, fixtures,
-check-rust, ...), ending with "exit N" when the run is over."""
+Each run is logged to .logs/<step>.log."""
 
 ANSI = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
 TTY_PROGRESS = b"\x1b[2K\x1b[2m"  # how engines/typescript/tests/progress.ts starts a redrawn line, after its \r
@@ -229,24 +249,26 @@ def fixtures_step(args: Sequence[str] = ()) -> tuple[str, list[str]]:
     return "fixtures", ["tsx", str(PARITY_CLI), *args]
 
 
-def check_step(port: str, jobs: str | None, conform_args: Sequence[str] = ()) -> tuple[str, list[str]]:
+def check_step(corpus: Corpus, port: str, jobs: str | None, conform_args: Sequence[str] = ()) -> tuple[str, list[str]]:
     port_args = ["-j", jobs] if jobs else []
     # per-port output, so ports can be checked in parallel
-    out = [] if "--out" in conform_args else ["--out", str(ROOT / "corpus" / f"{port}.ndjson.gz")]
-    return f"check-{port}", ["tsx", str(CONFORM_CLI), "check", *out, *conform_args, "--", str(PORTS / port / "run"), *port_args]
+    out = [] if "--out" in conform_args else ["--out", corpus.result(port)]
+    return f"check-{port}", ["tsx", str(CONFORM_CLI), "check", *corpus.args(), *out, *conform_args,
+                             "--", str(PORTS / port / "run"), *port_args]
 
 
-def counts_step(port: str, jobs: str | None) -> tuple[str, list[str]]:
+def counts_step(corpus: Corpus, port: str, jobs: str | None) -> tuple[str, list[str]]:
     """analyzeCounts over the corpus, compared with the reference's counts; port "ts" is the reference engine."""
     port_args = ["-j", jobs] if jobs else []
+    out = corpus.result(f"{port}-counts")
     if port == "ts":
-        out = str(ROOT / "corpus" / "ts-counts.ndjson.gz")
         cli = shlex.quote(str(CONFORM_CLI))
-        script = (f"tsx {cli} reference --counts {shlex.join(port_args)} --out {shlex.quote(out)} && "
-                  f"tsx {cli} diff --counts {shlex.quote(REFERENCE)} {shlex.quote(out)}")
+        script = (f"tsx {cli} reference --counts --in {shlex.quote(corpus.inputs)} {shlex.join(port_args)} "
+                  f"--out {shlex.quote(out)} && "
+                  f"tsx {cli} diff --counts --in {shlex.quote(corpus.inputs)} {shlex.quote(corpus.reference)} {shlex.quote(out)}")
         return "counts-ts", ["sh", "-c", script]
-    out = str(ROOT / "corpus" / f"{port}-counts.ndjson.gz")
-    return f"counts-{port}", ["tsx", str(CONFORM_CLI), "check", "--counts", "--out", out, "--", str(PORTS / port / "run"), *port_args]
+    return f"counts-{port}", ["tsx", str(CONFORM_CLI), "check", "--counts", *corpus.args(), "--out", out,
+                              "--", str(PORTS / port / "run"), *port_args]
 
 
 def api_step(port: str) -> tuple[str, list[str]]:
@@ -267,8 +289,9 @@ def ports_arg(names: Sequence[str]) -> list[str]:
 
 def cmd_test(ns: argparse.Namespace, rest: list[str]) -> int:
     ports = ports_arg(ns.ports)
-    steps = [typecheck_step(), fixtures_step(), counts_step("ts", ns.jobs), *(api_step(p) for p in ports),
-             *(check_step(p, ns.jobs) for p in ports), *(counts_step(p, ns.jobs) for p in ports)]
+    corpus = ready_corpus(ns, reference=True)
+    steps = [typecheck_step(), fixtures_step(), counts_step(corpus, "ts", ns.jobs), *(api_step(p) for p in ports),
+             *(check_step(corpus, p, ns.jobs) for p in ports), *(counts_step(corpus, p, ns.jobs) for p in ports)]
     failed = 0
     tty = sys.stdout.isatty()
     for name, args in steps:
@@ -341,35 +364,67 @@ def cmd_fixtures(ns: argparse.Namespace, rest: list[str]) -> int:
 
 def cmd_check(ns: argparse.Namespace, rest: list[str]) -> int:
     ports = ports_arg([ns.port])
+    corpus = ready_corpus(ns, reference=True)
     rc = 0
     for port in ports:
         if len(ports) > 1:
             print(f"== {port}", flush=True)
         rc = run(*api_step(port)) or rc
-        rc = run(*check_step(port, ns.jobs, rest)) or rc
+        rc = run(*check_step(corpus, port, ns.jobs, rest)) or rc
     return rc
 
 
+def ready_corpus(ns: argparse.Namespace, reference: bool = False) -> Corpus:
+    corpus = Corpus(ns.corpus)
+    flag = f" --corpus {ns.corpus}"
+    if not os.path.exists(corpus.inputs):
+        hint = (f"./run.py{flag} corpus extract <songs_dir>..." if ns.corpus != "private"
+                else "git clone <private corpus repository> corpus/private")
+        raise UsageError(f"no corpus {ns.corpus}: {os.path.relpath(corpus.inputs)} is missing; "
+                         f"see corpus/README.md ({hint})")
+    if reference and not os.path.exists(corpus.reference):
+        raise UsageError(f"corpus {ns.corpus} has no reference yet; run: ./run.py{flag} corpus reference")
+    return corpus
+
+
 def cmd_corpus_extract(ns: argparse.Namespace, rest: list[str]) -> int:
-    return run("corpus-extract", ["tsx", str(CONFORM_CLI), "extract", *ns.dirs, *rest])
+    corpus = Corpus(ns.corpus)
+    return run("corpus-extract", ["tsx", str(CONFORM_CLI), "extract", *ns.dirs, "--out", corpus.inputs, *rest])
 
 
 def cmd_corpus_reference(ns: argparse.Namespace, rest: list[str]) -> int:
-    return run("corpus-reference", ["tsx", str(CONFORM_CLI), "reference", *rest])
+    corpus = ready_corpus(ns)
+    out = [] if "--out" in rest else ["--out", corpus.reference]
+    return run("corpus-reference", ["tsx", str(CONFORM_CLI), "reference", "--in", corpus.inputs, *out, *rest])
 
 
 def cmd_corpus_sample(ns: argparse.Namespace, rest: list[str]) -> int:
-    out = str(ROOT / "corpus" / "sample.ndjson.gz")
+    corpus = ready_corpus(ns, reference=True)
+    out = corpus.result("sample")
     sample = ["--sample", str(ns.size)]
     jobs = ["-j", ns.jobs] if ns.jobs else []
-    rc = run("corpus-sample", ["tsx", str(CONFORM_CLI), "reference", *sample, *jobs, "--out", out, *rest])
+    rc = run("corpus-sample", ["tsx", str(CONFORM_CLI), "reference", "--in", corpus.inputs, *sample, *jobs,
+                               "--out", out, *rest])
     if rc:
         return rc
-    return run("corpus-sample-diff", ["tsx", str(CONFORM_CLI), "diff", *sample, REFERENCE, out])
+    return run("corpus-sample-diff", ["tsx", str(CONFORM_CLI), "diff", "--in", corpus.inputs, *sample,
+                                      corpus.reference, out])
 
 
 def cmd_corpus_diff(ns: argparse.Namespace, rest: list[str]) -> int:
-    return run("corpus-diff", ["tsx", str(CONFORM_CLI), "diff", ns.expected, ns.actual, *rest])
+    corpus = Corpus(ns.corpus)
+    return run("corpus-diff", ["tsx", str(CONFORM_CLI), "diff", "--in", corpus.inputs, ns.expected, ns.actual, *rest])
+
+
+def cmd_corpus_list(ns: argparse.Namespace, rest: list[str]) -> int:
+    for inputs in sorted((ROOT / "corpus").glob("*/inputs.ndjson.gz")):
+        corpus = Corpus(inputs.parent.name)
+        with gzip.open(inputs, "rb") as f:
+            cases = sum(1 for _ in f)
+        status = "reference" if os.path.exists(corpus.reference) else "no reference"
+        mark = "*" if corpus.name == ns.corpus else " "
+        print(f"{mark} {corpus.name:<12} {cases:>6} charts  {status}")
+    return 0
 
 
 def cmd_shell(ns: argparse.Namespace, rest: list[str]) -> int:
@@ -385,6 +440,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="run.py", description=__doc__.splitlines()[0], epilog=f"{EPILOG}\n\n{status}",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser.add_argument("--corpus", default=default_corpus(), metavar="NAME",
+                        help=f"corpus/<NAME>/ to use (default {default_corpus()})")
     commands = parser.add_subparsers(dest="command", metavar="<command>", required=True)
     ports = ", ".join(available_ports())
 
@@ -411,11 +468,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     corpus = commands.add_parser("corpus", help="build the corpus and its reference, compare result files")
     corpus_commands = corpus.add_subparsers(dest="corpus_command", metavar="<command>", required=True)
+    command(corpus_commands, "list", cmd_corpus_list, "list the corpora in corpus/ (* is the selected one)")
     extract = command(corpus_commands, "extract", cmd_corpus_extract,
-                      "build corpus/inputs.ndjson.gz from song folders", extra_args=True)
+                      "build corpus/<NAME>/inputs.ndjson.gz from song folders", extra_args=True)
     extract.add_argument("dirs", nargs="+", metavar="songs_dir")
     command(corpus_commands, "reference", cmd_corpus_reference,
-            "compute corpus/reference.ndjson.gz with computeBatch() (--incremental: compute(), --out FILE)",
+            "compute .results/<NAME>/reference.ndjson.gz with computeBatch() (--incremental: compute(), --out FILE)",
             extra_args=True)
     sample = command(corpus_commands, "sample", cmd_corpus_sample,
                      "run the TS engine over a fixed sample of the corpus and diff it against the reference",
@@ -433,6 +491,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def default_corpus() -> str:
+    return os.environ.get("LIBPARITY_CORPUS") or "public"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     ns, rest = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
@@ -440,7 +502,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"unrecognized arguments: {' '.join(rest)}")
     if ns.func is not cmd_deps and shutil.which("tsx", path=TOOLS_PATH) is None:
         parser.exit(2, f"TypeScript dependencies missing; run: ({NPM_CI}), or use container/run.py; see ./run.py deps\n")
+    if not re.fullmatch(r"[\w.-]+", ns.corpus) or ns.corpus.startswith("."):
+        parser.error(f"--corpus takes a directory name under corpus/, not {ns.corpus!r}")
+    os.environ["LIBPARITY_CORPUS"] = ns.corpus
     LOGS.mkdir(exist_ok=True)
+    (ROOT / ".results" / ns.corpus).mkdir(parents=True, exist_ok=True)
     try:
         return ns.func(ns, rest)
     except UsageError as e:

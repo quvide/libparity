@@ -5,6 +5,7 @@
 
 import * as fs from "node:fs"
 import * as nodePath from "node:path"
+import { chartHash } from "./chartHash"
 import { FixtureNote } from "./dsl"
 
 export interface LoadedChart {
@@ -12,6 +13,8 @@ export interface LoadedChart {
   chartName: string
   difficulty: string
   stepsType: string
+  /** GrooveStats chart hash (chartHash.ts) */
+  hash: string
   notes: FixtureNote[]
   /** number of notes carrying a manual parity override */
   overrideCount: number
@@ -403,6 +406,7 @@ function buildChart(
     chartName: chart["CHARTNAME"] ?? "",
     difficulty: chart["DIFFICULTY"] ?? "?",
     stepsType,
+    hash: chartHash(chart["NOTES"] ?? "", chart["BPMS"] || header["BPMS"] || ""),
     notes,
     overrideCount,
     goldenCount,

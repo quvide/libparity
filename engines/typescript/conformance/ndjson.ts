@@ -1,5 +1,6 @@
 import { once } from "node:events"
 import * as fs from "node:fs"
+import { dirname } from "node:path"
 import * as readline from "node:readline"
 import * as zlib from "node:zlib"
 import { Readable, Writable } from "node:stream"
@@ -27,6 +28,7 @@ export interface LineWriter {
 }
 
 export function writeLines(path: string): LineWriter {
+  fs.mkdirSync(dirname(path), { recursive: true })
   const file = fs.createWriteStream(path)
   const out: Writable = isGzip(path) ? zlib.createGzip() : file
   if (out !== file) out.pipe(file)

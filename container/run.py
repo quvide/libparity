@@ -77,7 +77,7 @@ def main(args: Sequence[str]) -> int:
            "-v", "libparity-cache:/cache", "--mount", f"type=tmpfs,destination={TS / 'node_modules'}",
            "-e", "SHELL=/bin/bash"]
     # run.py's progress mode depends on these; -e NAME passes the host's value through
-    cmd += [opt for name in ("PARITY_PROGRESS", "AI_AGENT", "CLAUDECODE") if name in os.environ for opt in ("-e", name)]
+    cmd += [opt for name in ("PARITY_PROGRESS", "AI_AGENT", "CLAUDECODE", "LIBPARITY_CORPUS") if name in os.environ for opt in ("-e", name)]
     if podman:
         cmd += ["--security-opt", "label=disable"]
     elif sys.platform.startswith("linux"):
