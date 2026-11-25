@@ -104,6 +104,23 @@ function quantize(beat: number): number {
   return 192
 }
 
+// Where the JSON value at the start of text ends. smeditor's desktop app used to
+// save without truncating, so a data.sme can hold the old file's tail after it.
+function leadingJsonEnd(text: string): number {
+  let depth = 0
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (inString) {
+      if (c === "\\") i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === "{" || c === "[") depth++
+    else if ((c === "}" || c === "]") && --depth === 0) return i + 1
+  }
+  return text.length
+}
+
 function smToSsc(raw: string): string {
   raw = raw.replace(/\/\/[^\n]*/g, "")
   let out = ""
@@ -314,7 +331,12 @@ function buildChart(
     const smePath = nodePath.join(nodePath.dirname(path), "data.sme")
     if (fs.existsSync(smePath)) {
       try {
-        const data = JSON.parse(fs.readFileSync(smePath, "utf8"))
+        const text = fs.readFileSync(smePath, "utf8")
+        const end = leadingJsonEnd(text)
+        if (text.slice(end).trim()) {
+          warnings.push("data.sme has leftover data after its JSON (smeditor desktop save bug); using the JSON")
+        }
+        const data = JSON.parse(text.slice(0, end))
         const chartIdx = candidates.indexOf(chart)
         const perChart = data.parity?.[stepsType]?.[chartIdx]
         if (perChart) {
