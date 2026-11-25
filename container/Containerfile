@@ -10,7 +10,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 
 # TypeScript dependencies live in /node_modules, outside the mounted repository.
 COPY package.json package-lock.json /
-RUN cd / && npm ci --no-audit --no-fund && npm cache clean --force
+RUN cd / && npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
 # /cache is a named volume shared by runs: cargo registry and port builds.
 RUN mkdir -m 1777 /cache
