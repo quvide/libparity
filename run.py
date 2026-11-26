@@ -26,6 +26,8 @@ TS = ROOT / "engines" / "typescript"
 PORTS = ROOT / "engines"
 PARITY_CLI = TS / "tests" / "cli.ts"
 CONFORM_CLI = TS / "conformance" / "cli.ts"
+# the reference engine as a port (conformance serve); named like a port, never part of "all"
+REFERENCE_PORT = "ts"
 
 
 @dataclass(frozen=True)
@@ -249,26 +251,24 @@ def fixtures_step(args: Sequence[str] = ()) -> tuple[str, list[str]]:
     return "fixtures", ["tsx", str(PARITY_CLI), *args]
 
 
+def port_command(port: str, jobs: str | None) -> list[str]:
+    jobs_args = ["-j", jobs] if jobs else []
+    if port == REFERENCE_PORT:
+        return ["tsx", str(CONFORM_CLI), "serve", *jobs_args]
+    return [str(PORTS / port / "run"), *jobs_args]
+
+
 def check_step(corpus: Corpus, port: str, jobs: str | None, conform_args: Sequence[str] = ()) -> tuple[str, list[str]]:
-    port_args = ["-j", jobs] if jobs else []
     # per-port output, so ports can be checked in parallel
-    out = [] if "--out" in conform_args else ["--out", corpus.result(port)]
+    out = [] if "--out" in conform_args else ["--out", corpus.result(f"{port}-counts" if "--counts" in conform_args else port)]
     return f"check-{port}", ["tsx", str(CONFORM_CLI), "check", *corpus.args(), *out, *conform_args,
-                             "--", str(PORTS / port / "run"), *port_args]
+                             "--", *port_command(port, jobs)]
 
 
 def counts_step(corpus: Corpus, port: str, jobs: str | None) -> tuple[str, list[str]]:
-    """analyzeCounts over the corpus, compared with the reference's counts; port "ts" is the reference engine."""
-    port_args = ["-j", jobs] if jobs else []
-    out = corpus.result(f"{port}-counts")
-    if port == "ts":
-        cli = shlex.quote(str(CONFORM_CLI))
-        script = (f"tsx {cli} reference --counts --in {shlex.quote(corpus.inputs)} {shlex.join(port_args)} "
-                  f"--out {shlex.quote(out)} && "
-                  f"tsx {cli} diff --counts --in {shlex.quote(corpus.inputs)} {shlex.quote(corpus.reference)} {shlex.quote(out)}")
-        return "counts-ts", ["sh", "-c", script]
-    return f"counts-{port}", ["tsx", str(CONFORM_CLI), "check", "--counts", *corpus.args(), "--out", out,
-                              "--", str(PORTS / port / "run"), *port_args]
+    """analyzeCounts over the corpus, compared with the reference's counts"""
+    return f"counts-{port}", ["tsx", str(CONFORM_CLI), "check", "--counts", *corpus.args(),
+                              "--out", corpus.result(f"{port}-counts"), "--", *port_command(port, jobs)]
 
 
 def api_step(port: str) -> tuple[str, list[str]]:
@@ -278,10 +278,11 @@ def api_step(port: str) -> tuple[str, list[str]]:
 def ports_arg(names: Sequence[str]) -> list[str]:
     if not names or list(names) == ["all"]:
         return available_ports()
-    unknown = sorted(set(names) - set(available_ports()))
+    known = [*available_ports(), REFERENCE_PORT]
+    unknown = sorted(set(names) - set(known))
     if unknown:
-        raise UsageError(f"unknown port {', '.join(unknown)}; ports: {', '.join(available_ports())}")
-    return list(names)
+        raise UsageError(f"unknown port {', '.join(unknown)}; ports: {', '.join(known)}")
+    return list(dict.fromkeys(names))
 
 
 # Commands. Each takes the parsed arguments and the arguments it passes through.
@@ -289,9 +290,11 @@ def ports_arg(names: Sequence[str]) -> list[str]:
 
 def cmd_test(ns: argparse.Namespace, rest: list[str]) -> int:
     ports = ports_arg(ns.ports)
+    native = [p for p in ports if p != REFERENCE_PORT]
     corpus = ready_corpus(ns, reference=True)
-    steps = [typecheck_step(), fixtures_step(), counts_step(corpus, "ts", ns.jobs), *(api_step(p) for p in ports),
-             *(check_step(corpus, p, ns.jobs) for p in ports), *(counts_step(corpus, p, ns.jobs) for p in ports)]
+    steps = [typecheck_step(), fixtures_step(), counts_step(corpus, REFERENCE_PORT, ns.jobs),
+             *(api_step(p) for p in native), *(check_step(corpus, p, ns.jobs) for p in ports),
+             *(counts_step(corpus, p, ns.jobs) for p in native)]
     failed = 0
     tty = sys.stdout.isatty()
     for name, args in steps:
@@ -369,7 +372,8 @@ def cmd_check(ns: argparse.Namespace, rest: list[str]) -> int:
     for port in ports:
         if len(ports) > 1:
             print(f"== {port}", flush=True)
-        rc = run(*api_step(port)) or rc
+        if port != REFERENCE_PORT:
+            rc = run(*api_step(port)) or rc
         rc = run(*check_step(corpus, port, ns.jobs, rest)) or rc
     return rc
 
@@ -395,20 +399,8 @@ def cmd_corpus_extract(ns: argparse.Namespace, rest: list[str]) -> int:
 def cmd_corpus_reference(ns: argparse.Namespace, rest: list[str]) -> int:
     corpus = ready_corpus(ns)
     out = [] if "--out" in rest else ["--out", corpus.reference]
-    return run("corpus-reference", ["tsx", str(CONFORM_CLI), "reference", "--in", corpus.inputs, *out, *rest])
-
-
-def cmd_corpus_sample(ns: argparse.Namespace, rest: list[str]) -> int:
-    corpus = ready_corpus(ns, reference=True)
-    out = corpus.result("sample")
-    sample = ["--sample", str(ns.size)]
     jobs = ["-j", ns.jobs] if ns.jobs else []
-    rc = run("corpus-sample", ["tsx", str(CONFORM_CLI), "reference", "--in", corpus.inputs, *sample, *jobs,
-                               "--out", out, *rest])
-    if rc:
-        return rc
-    return run("corpus-sample-diff", ["tsx", str(CONFORM_CLI), "diff", "--in", corpus.inputs, *sample,
-                                      corpus.reference, out])
+    return run("corpus-reference", ["tsx", str(CONFORM_CLI), "reference", "--in", corpus.inputs, *out, *jobs, *rest])
 
 
 def cmd_corpus_diff(ns: argparse.Namespace, rest: list[str]) -> int:
@@ -427,9 +419,30 @@ def cmd_corpus_list(ns: argparse.Namespace, rest: list[str]) -> int:
     return 0
 
 
-def cmd_shell(ns: argparse.Namespace, rest: list[str]) -> int:
-    rest = rest[1:] if rest[:1] == ["--"] else rest
-    return subprocess.run(command(rest or [os.environ.get("SHELL", "bash")])).returncode
+# Options run.py passes on to the conformance CLI unchanged: flag -> (metavar, or None for a switch; help).
+# Declared so that argparse knows which take a value, e.g. in `check --sample 10 rust`.
+FORWARDED = {
+    "--in": ("FILE", "cases file (default: the corpus's inputs)"),
+    "--ref": ("FILE", "reference results (default: the corpus's reference)"),
+    "--out": ("FILE", "results file"),
+    "--sample": ("N", "only the N cases with the lowest chart hash"),
+    "--limit": ("N", "divergent cases to print (default 20)"),
+    "--counts": (None, "analyzeCounts: compare only noPath and the counts"),
+    "--incremental": (None, "compute() instead of computeBatch()"),
+    "--heap": ("MB", "per-worker heap"),
+    "--steps-type": ("T", "steps type to extract (default dance-single)"),
+}
+
+
+def forwarded(ns: argparse.Namespace) -> list[str]:
+    args: list[str] = []
+    for flag in ns.forward:
+        value = getattr(ns, flag.lstrip("-").replace("-", "_"))
+        if value is True:
+            args.append(flag)
+        elif value not in (None, False):
+            args += [flag, value]
+    return args
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -444,17 +457,24 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"corpus/<NAME>/ to use (default {default_corpus()})")
     commands = parser.add_subparsers(dest="command", metavar="<command>", required=True)
     ports = ", ".join(available_ports())
+    reference_port = f"{REFERENCE_PORT} (the reference engine through the port protocol, not in all)"
 
-    def command(parent, name: str, func, help: str, passthrough: bool = False, extra_args: bool = False,
+    def command(parent, name: str, func, help: str, passthrough: bool = False, forward: Sequence[str] = (),
                 **kwargs) -> argparse.ArgumentParser:
-        """passthrough: every argument goes to the tool, --help included. extra_args: unknown options do."""
+        """passthrough: every argument goes to the tool, --help included. forward: FORWARDED flags it takes."""
         sub = parent.add_parser(name, help=help, description=help, add_help=not passthrough,
                                 formatter_class=argparse.RawDescriptionHelpFormatter, **kwargs)
-        sub.set_defaults(func=func, extra_args=extra_args or passthrough)
+        sub.set_defaults(func=func, passthrough=passthrough, forward=forward)
+        for flag in forward:
+            metavar, flag_help = FORWARDED[flag]
+            if metavar:
+                sub.add_argument(flag, metavar=metavar, help=flag_help)
+            else:
+                sub.add_argument(flag, action="store_true", help=flag_help)
         return sub
 
     test = command(commands, "test", cmd_test, "typecheck, fixtures and every port check, one line each")
-    test.add_argument("ports", nargs="*", metavar="port", help=f"ports to check (default all: {ports})")
+    test.add_argument("ports", nargs="*", metavar="port", help=f"{ports} or {reference_port}; default all")
     test.add_argument("-j", "--jobs", help="worker count for the ports")
 
     command(commands, "deps", cmd_deps, "check the tools native runs need and print their versions")
@@ -462,32 +482,24 @@ def build_parser() -> argparse.ArgumentParser:
     command(commands, "fixtures", cmd_fixtures, "run the fixture suite (options: fixtures --help)", passthrough=True)
 
     check = command(commands, "check", cmd_check, "run a port over the corpus and diff it against the reference",
-                    extra_args=True, epilog="Other options (--in, --ref, --out, --limit) go to the conformance check.")
-    check.add_argument("port", metavar="port", help=f"{ports} or all")
+                    forward=("--in", "--ref", "--out", "--sample", "--limit", "--counts"))
+    check.add_argument("port", metavar="port", help=f"{ports}, all, or {reference_port}")
     check.add_argument("-j", "--jobs", help="worker count for the port")
 
     corpus = commands.add_parser("corpus", help="build the corpus and its reference, compare result files")
     corpus_commands = corpus.add_subparsers(dest="corpus_command", metavar="<command>", required=True)
     command(corpus_commands, "list", cmd_corpus_list, "list the corpora in corpus/ (* is the selected one)")
     extract = command(corpus_commands, "extract", cmd_corpus_extract,
-                      "build corpus/<NAME>/inputs.ndjson.gz from song folders", extra_args=True)
+                      "build corpus/<NAME>/inputs.ndjson.gz from song folders", forward=("--out", "--steps-type"))
     extract.add_argument("dirs", nargs="+", metavar="songs_dir")
-    command(corpus_commands, "reference", cmd_corpus_reference,
-            "compute .results/<NAME>/reference.ndjson.gz with computeBatch() (--incremental: compute(), --out FILE)",
-            extra_args=True)
-    sample = command(corpus_commands, "sample", cmd_corpus_sample,
-                     "run the TS engine over a fixed sample of the corpus and diff it against the reference",
-                     extra_args=True, epilog="Other options (--in, --heap, --incremental) go to the reference run. "
-                     "Ports take --sample N on check.")
-    sample.add_argument("-n", "--size", type=int, default=300, help="sample size (default 300)")
-    sample.add_argument("-j", "--jobs", help="worker count")
-    diff = command(corpus_commands, "diff", cmd_corpus_diff, "compare two result files (--in FILE, --limit N)",
-                   extra_args=True)
+    reference = command(corpus_commands, "reference", cmd_corpus_reference,
+                        "compute .results/<NAME>/reference.ndjson.gz with computeBatch()",
+                        forward=("--in", "--out", "--sample", "--incremental", "--counts", "--heap"))
+    reference.add_argument("-j", "--jobs", help="worker count")
+    diff = command(corpus_commands, "diff", cmd_corpus_diff, "compare two result files",
+                   forward=("--in", "--sample", "--limit", "--counts"))
     diff.add_argument("expected")
     diff.add_argument("actual")
-
-    command(commands, "shell", cmd_shell, "run a command, or a shell without one, with the TypeScript tools on PATH",
-            passthrough=True)
     return parser
 
 
@@ -498,8 +510,10 @@ def default_corpus() -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     ns, rest = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
-    if rest and not ns.extra_args:
+    if rest and not ns.passthrough:
         parser.error(f"unrecognized arguments: {' '.join(rest)}")
+    if not ns.passthrough:
+        rest = forwarded(ns)
     if ns.func is not cmd_deps and shutil.which("tsx", path=TOOLS_PATH) is None:
         parser.exit(2, f"TypeScript dependencies missing; run: ({NPM_CI}), or use container/run.py; see ./run.py deps\n")
     if not re.fullmatch(r"[\w.-]+", ns.corpus) or ns.corpus.startswith("."):

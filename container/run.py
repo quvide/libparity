@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs ../run.py in a container (podman, else docker) that has every dependency.
 
-Usage: container/run.py <run.py arguments>, or container/run.py shell for a shell.
+Usage: container/run.py <run.py arguments>, or container/run.py shell [command...].
 The repository, the working directory and the existing paths named in the
 arguments are mounted at their host paths. Python 3.9+ (keep in sync with
 cmd_deps in ../run.py), standard library only.
@@ -84,7 +84,7 @@ def main(args: Sequence[str]) -> int:
         cmd += ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
     if sys.stdin.isatty() and sys.stdout.isatty():
         cmd.append("-t")
-    cmd += [image, "python3", str(ROOT / "run.py"), *args]
+    cmd += [image, *(args[1:] or ["bash"])] if args[:1] == ["shell"] else [image, "python3", str(ROOT / "run.py"), *args]
     try:
         return subprocess.run(cmd).returncode
     except KeyboardInterrupt:

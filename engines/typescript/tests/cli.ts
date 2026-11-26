@@ -1,11 +1,9 @@
-import * as fs from "node:fs"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandBpms, fixtureReadings, parseFixture, FixtureNote, ParsedFixture } from "./dsl"
 import { Foot } from "../src/ParityDataTypes"
 import { FIXTURES } from "./fixtures/index"
-import { availableParallelism } from "node:os"
 import {
   runEngine,
   checkMirror,
@@ -15,15 +13,7 @@ import {
 } from "./engine"
 import { MineRowReport, RowReport, evaluateFixture } from "./evaluate"
 import { generateSong, GEN_DIR } from "./sscgen"
-import { loadSSC, writeGolden } from "./ssc"
 import { compareAnnotated, fmtEdgeSide, printComparison } from "./compare"
-import {
-  scaleTempo,
-  chartMirrorChecks,
-  analyzeChart,
-  ChartResult,
-} from "./chartCompute"
-import { runChartPool } from "./chartPool"
 import { createProgress } from "./progress"
 
 // Single source of truth for flags: parseArgs config and --help output are
@@ -39,18 +29,11 @@ interface OptSpec {
 
 const GROUPS = {
   fixture:
-    "Fixture suite — positional args select fixtures by exact name, or by\nglob when the filter contains * or ? (a filter implies --fixtures):",
-  chart:
-    "Chart sweep — compare the engine's natural output against a real chart's\nhuman annotations (#PARITYGOLDEN baked target and/or #PARITY / data.sme\nsparse overrides):",
+    "Positional args select fixtures by exact name, or by glob when the filter\ncontains * or ?:",
   general: "General:",
 } as const
 
 const OPTIONS: Record<string, OptSpec> = {
-  fixtures: {
-    type: "boolean",
-    desc: "run only the fixture suite (skip the chart sweep); combine with --chart to run both explicitly",
-    group: "fixture",
-  },
   verbose: {
     type: "boolean",
     short: "v",
@@ -59,7 +42,7 @@ const OPTIONS: Record<string, OptSpec> = {
   },
   explain: {
     type: "boolean",
-    desc: "failing fixtures: force expected feet as overrides and report per-category cost deltas plus a per-edge cost breakdown of both paths; diverging charts: add the same per-edge breakdown; mirror-asymmetric fixtures: per-row mismatches with the same base/exp/mir per-edge breakdown",
+    desc: "failing fixtures: force expected feet as overrides and report per-category cost deltas plus a per-edge cost breakdown of both paths; mirror-asymmetric fixtures: per-row mismatches with the same base/exp/mir per-edge breakdown",
     group: "general",
   },
   "no-mirror": {
@@ -71,23 +54,6 @@ const OPTIONS: Record<string, OptSpec> = {
     type: "boolean",
     desc: `write openable .ssc charts to ${GEN_DIR}/ under the package root`,
     group: "fixture",
-  },
-  chart: {
-    type: "string",
-    arg: "<path>",
-    desc: "chart to compare, or a directory to sweep every .ssc under it (one summary line per chart; -v for full divergence output). A value that isn't an existing path is searched for by filename under the working directory",
-    group: "chart",
-  },
-  difficulty: {
-    type: "string",
-    arg: "<name>",
-    desc: "pick a chart by difficulty (default: first in file)",
-    group: "chart",
-  },
-  "write-golden": {
-    type: "boolean",
-    desc: "bake #PARITYGOLDEN from the annotation-guided run",
-    group: "chart",
   },
   reverse: {
     type: "boolean",
@@ -104,14 +70,7 @@ const OPTIONS: Record<string, OptSpec> = {
   "bpm-factor": {
     type: "string",
     arg: "<f>",
-    desc: "scale every tempo by this factor. Incompatible with --write-golden",
-    group: "general",
-  },
-  jobs: {
-    type: "string",
-    short: "j",
-    arg: "<n>",
-    desc: "parallel workers for a directory chart sweep (default: CPU count, 1: no workers)",
+    desc: "scale every tempo by this factor",
     group: "general",
   },
   help: { type: "boolean", short: "h", desc: "show this help", group: "general" },
@@ -128,7 +87,7 @@ function usage(): string {
   const lines = [
     "usage: parity [filter...] [options]",
     "",
-    "With no --chart, runs the fixture suite.",
+    "Runs the fixture suite.",
   ]
   for (const [group, header] of Object.entries(GROUPS)) {
     lines.push("", header)
@@ -178,22 +137,12 @@ const noMirror = values["no-mirror"] === true
 const explain = values.explain === true
 const reverseRows = values.reverse === true
 const showFacing = values.facing === true
-const chartPath = values.chart as string | undefined
 const bpmFactor =
   values["bpm-factor"] === undefined
     ? 1
     : parseFloat(values["bpm-factor"] as string)
 if (!Number.isFinite(bpmFactor) || bpmFactor <= 0) {
   console.error(`invalid --bpm-factor: ${values["bpm-factor"]}`)
-  process.exit(2)
-}
-
-const jobs =
-  values.jobs === undefined
-    ? Math.max(1, availableParallelism() - 1)
-    : parseInt(values.jobs as string, 10)
-if (!Number.isInteger(jobs) || jobs < 1) {
-  console.error(`invalid --jobs: ${values.jobs}`)
   process.exit(2)
 }
 
@@ -222,297 +171,6 @@ function fmtFeet(feet: (string | null | undefined)[]): string {
   return [0, 1, 2, 3]
     .map(c => (feet[c] === undefined ? "." : feet[c] === null ? "?" : feet[c]))
     .join("")
-}
-
-// -------------------------------------------------------------- chart sweep
-// Compare the engine's natural interpretation of a real chart against its
-// manual #PARITY annotations, and explain divergences in cost terms.
-// A directory sweeps every .ssc under it with one summary line per chart.
-
-// --chart runs the chart comparison; fixtures run without it, or with
-// --fixtures or a fixture filter alongside it.
-const wantFixtures =
-  values.fixtures === true || filters.length > 0 || chartPath === undefined
-let chartTarget = chartPath
-
-// A --chart value that isn't an existing path is treated as a filename to
-// look up: search the working directory recursively for a file whose name
-// matches (with or without the .ssc extension).
-function findChartByName(name: string): string[] {
-  const wanted = new Set(
-    [name, `${name}.ssc`].map(n => n.toLowerCase())
-  )
-  const matches: string[] = []
-  const entries = fs.readdirSync(process.cwd(), {
-    recursive: true,
-  }) as string[]
-  for (const rel of entries) {
-    const parts = rel.split(path.sep)
-    if (parts.some(p => p === "node_modules" || p.startsWith("."))) continue
-    if (!wanted.has(parts[parts.length - 1].toLowerCase())) continue
-    const abs = path.join(process.cwd(), rel)
-    if (fs.statSync(abs).isFile()) matches.push(abs)
-  }
-  return matches.sort()
-}
-
-if (chartTarget !== undefined && !fs.existsSync(chartTarget)) {
-  const matches = findChartByName(chartPath!)
-  if (matches.length === 1) {
-    console.log(`--chart ${chartPath}: found ${matches[0]}`)
-    chartTarget = matches[0]
-  } else if (matches.length > 1) {
-    console.error(
-      `--chart ${chartPath} matches multiple files:\n  ${matches.join("\n  ")}`
-    )
-    process.exit(2)
-  } else {
-    console.error(`no such file or directory: ${chartTarget}`)
-    process.exit(2)
-  }
-}
-const chartIsDir =
-  chartTarget !== undefined && fs.statSync(chartTarget).isDirectory()
-if (chartIsDir && values["write-golden"]) {
-  console.error("--write-golden needs a single .ssc file, not a directory")
-  process.exit(2)
-}
-
-async function runChartSweep(sweepDir: string): Promise<number> {
-  const files = (fs.readdirSync(sweepDir, { recursive: true }) as string[])
-    .filter(f => f.endsWith(".ssc"))
-    .sort()
-    .map(f => path.join(sweepDir, f))
-  if (files.length === 0) {
-    console.error(`no .ssc files under ${sweepDir}`)
-    return 2
-  }
-  let agree = 0
-  let diverged = 0
-  let skipped = 0
-  let errors = 0
-  let mirrorAsymmetric = 0
-  let segmentCount = 0
-  const totalNatural: Record<string, number> = {}
-  const totalAnnotated: Record<string, number> = {}
-
-  // Format one chart's result and fold it into the running totals. Called as
-  // each result arrives (in file order inline, in completion order from the
-  // pool) so charts print live rather than all at the end; the summary totals
-  // are order-independent sums, so streaming doesn't change them.
-  let rendered = 0
-  const progress = createProgress("charts", files.length)
-  const renderResult = (res: ChartResult) => {
-    progress.clear()
-    try {
-      renderOne(res)
-    } finally {
-      if (++rendered < files.length)
-        progress.update(rendered)
-    }
-  }
-  const renderOne = (res: ChartResult) => {
-    if (verbose && res.kind !== "error") {
-      for (const w of res.warnings) console.log(`${YELLOW}warning: ${w}${RESET}`)
-    }
-    if (res.kind === "error") {
-      errors++
-      console.log(`${RED}ERROR${RESET}  ${path.relative(sweepDir, res.file)}: ${res.message}`)
-      return
-    }
-    const name = `${path.relative(sweepDir, res.file)} [${res.difficulty}]`.padEnd(46)
-    if (res.kind === "skip") {
-      skipped++
-      console.log(
-        `${DIM}SKIP   ${name} ${"—".padStart(9)}  no annotations${RESET}`
-      )
-      return
-    }
-    const { cmp, asym } = res
-    const delta = cmp.annotated.bestPathCost - cmp.natural.bestPathCost
-    const deltaStr = `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`
-    let mirrorTag = ""
-    if (asym.length > 0) {
-      mirrorAsymmetric++
-      mirrorTag = asym
-        .map(([label]) => `  ${YELLOW}${label}-asymmetric${RESET}`)
-        .join("")
-    }
-    if (cmp.identical) {
-      agree++
-      // for a passing chart the interesting cost is the margin to the
-      // engine's next-best interpretation: how comfortably it passes
-      const margin = cmp.natural.nextBestDelta
-      const marginStr =
-        margin === undefined ? "—" : `+${Math.max(0, margin).toFixed(2)}`
-      console.log(
-        `${GREEN}PASS${RESET}   ${name} ${marginStr.padStart(9)}  ${DIM}to next-best${RESET}${mirrorTag}`
-      )
-    } else {
-      diverged++
-      segmentCount += cmp.segments.length
-      for (const seg of cmp.segments) {
-        for (const [cat, v] of Object.entries(seg.naturalCosts))
-          totalNatural[cat] = (totalNatural[cat] ?? 0) + v
-        for (const [cat, v] of Object.entries(seg.annotatedCosts))
-          totalAnnotated[cat] = (totalAnnotated[cat] ?? 0) + v
-      }
-      console.log(
-        `${RED}DIFF${RESET}   ${name} ${deltaStr.padStart(9)}  ${DIM}to golden, ` +
-          `${cmp.segments.length} divergent segment${cmp.segments.length === 1 ? "" : "s"}${RESET}${mirrorTag}`
-      )
-      if (verbose)
-        printComparison(cmp, s => console.log("   " + s), { edges: explain, reverse: reverseRows, facing: showFacing })
-    }
-    if (verbose) {
-      for (const [label, c] of asym) {
-        for (const d of c.violations.slice(0, 8)) {
-          console.log(`   ${YELLOW}${label}: ${d}${RESET}`)
-        }
-        if (c.violations.length > 8) {
-          console.log(`   ${DIM}… ${c.violations.length - 8} more${RESET}`)
-        }
-      }
-    }
-  }
-
-  // Each chart is independent and the engine is stateless per run, so the
-  // heavy per-file work (compareAnnotated + three mirror checks, each running
-  // the engine) fans out across a worker pool, printing each chart as its
-  // worker finishes. `-j1` skips the workers and runs inline in file order
-  // (useful for profiling, debugging, and deterministic output).
-  const job = {
-    difficulty: values.difficulty as string | undefined,
-    bpmFactor,
-    noMirror,
-  }
-  if (jobs <= 1) {
-    for (const file of files) {
-      progress.update(rendered, path.relative(sweepDir, file))
-      renderResult(analyzeChart(file, job))
-    }
-  } else {
-    progress.update(0)
-    await runChartPool(files, job, jobs, renderResult)
-  }
-
-  console.log("─".repeat(60))
-  console.log(
-    `${agree}/${agree + diverged} annotated charts agree` +
-      (diverged ? `, ${RED}${diverged} diverge${RESET}` : "") +
-      (mirrorAsymmetric ? `, ${YELLOW}${mirrorAsymmetric} mirror-asymmetric${RESET}` : "") +
-      (skipped ? `, ${skipped} unannotated skipped` : "") +
-      (errors ? `, ${RED}${errors} errors${RESET}` : "")
-  )
-  if (diverged) {
-    // same category-delta accounting printComparison does per segment,
-    // summed over every divergent segment in the sweep
-    const cats = new Set([
-      ...Object.keys(totalNatural),
-      ...Object.keys(totalAnnotated),
-    ])
-    cats.delete("TOTAL")
-    const deltas = [...cats]
-      .map(cat => ({
-        cat,
-        natural: totalNatural[cat] ?? 0,
-        annotated: totalAnnotated[cat] ?? 0,
-      }))
-      .map(d => ({ ...d, delta: d.annotated - d.natural }))
-      .filter(d => Math.abs(d.delta) > 0.005)
-      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
-    console.log(
-      `cost-category deltas summed over all ${segmentCount} divergent segments ` +
-        `${DIM}(+ = the human path pays more there; the engine chased the negatives)${RESET}`
-    )
-    for (const d of deltas) {
-      const sign = d.delta > 0 ? RED + "+" : GREEN + ""
-      console.log(
-        `   ${d.cat.padEnd(18)} ${sign}${d.delta.toFixed(2)}${RESET}` +
-          `  ${DIM}(natural ${d.natural.toFixed(2)}, annotated ${d.annotated.toFixed(2)})${RESET}`
-      )
-    }
-  }
-  return diverged + errors + mirrorAsymmetric > 0 ? 1 : 0
-}
-
-function runSingleChart(chartFile: string): number {
-  const chart = loadSSC(chartFile, {
-    difficulty: values.difficulty as string | undefined,
-  })
-  console.log(
-    `${chartFile} [${chart.difficulty}] — ${chart.notes.length} notes, ` +
-      (chart.goldenCount
-        ? `${chart.goldenCount} golden feet (#PARITYGOLDEN)` +
-          (chart.overrideCount
-            ? ` + ${chart.overrideCount} newer overrides overlaid`
-            : "")
-        : `${chart.overrideCount} manual foot annotations`)
-  )
-  for (const w of chart.warnings) console.log(`${YELLOW}warning: ${w}${RESET}`)
-
-  if (values["write-golden"]) {
-    if (bpmFactor !== 1) {
-      // golden feet must be ground truth at the chart's real tempo
-      console.error("--write-golden cannot be combined with --bpm-factor")
-      return 2
-    }
-    // Snapshot #PARITYGOLDEN from the ANNOTATION-GUIDED run when overrides
-    // exist (the engine constrained by the human marks — golden becomes the
-    // target, and the remaining engine work is making the natural output
-    // match it). Falls back to the natural run on unannotated charts, which
-    // should only be done when the interpretation has been verified.
-    const hasAnnotations = chart.goldenCount + chart.overrideCount > 0
-    const run = runEngine(chart.notes, chart.lastBeat)
-    const count = writeGolden(chartFile, chart.notes, run.labels)
-    console.log(
-      `${GREEN}wrote #PARITYGOLDEN for ${count} notes from the ` +
-        `${hasAnnotations ? "annotation-guided" : "natural"} run${RESET}`
-    )
-    if (hasAnnotations) {
-      console.log(
-        `${DIM}review unannotated regions in SMEditor before treating this as fully golden${RESET}`
-      )
-    }
-    return 0
-  }
-
-  if (chart.goldenCount === 0 && chart.overrideCount === 0) {
-    console.log(
-      "chart has no #PARITYGOLDEN or #PARITY overrides; annotate feet in SMEditor (parity edit mode) and save as .ssc"
-    )
-    return 2
-  }
-  const scaledNotes = scaleTempo(chart.notes, bpmFactor)
-  if (bpmFactor !== 1) console.log(`${DIM}bpm ×${bpmFactor}${RESET}`)
-  const cmp = compareAnnotated(scaledNotes, chart.lastBeat)
-  printComparison(cmp, undefined, { edges: explain, reverse: reverseRows, facing: showFacing })
-  if (cmp.identical && cmp.natural.nextBestDelta !== undefined) {
-    console.log(
-      `${DIM}next-best interpretation costs +${Math.max(0, cmp.natural.nextBestDelta).toFixed(2)}${RESET}`
-    )
-  }
-  let mirrorsOk = true
-  if (!noMirror) {
-    const bad = chartMirrorChecks(
-      scaledNotes,
-      chart.lastBeat,
-      cmp.natural
-    ).filter(([, c]) => !c.ok)
-    mirrorsOk = bad.length === 0
-    for (const [label, c] of bad) {
-      console.log(
-        `${YELLOW}${label}-asymmetric — ${c.violations.length} violation${c.violations.length === 1 ? "" : "s"}:${RESET}`
-      )
-      for (const d of c.violations.slice(0, verbose ? Infinity : 8)) {
-        console.log(`   ${YELLOW}${d}${RESET}`)
-      }
-      if (!verbose && c.violations.length > 8) {
-        console.log(`   ${DIM}… ${c.violations.length - 8} more (-v for all)${RESET}`)
-      }
-    }
-  }
-  return cmp.identical && mirrorsOk ? 0 : 1
 }
 
 // Copy of the fixture's notes with every expected foot forced as a parity
@@ -1091,29 +749,4 @@ function runFixtures(): number {
   return failures > 0 ? 1 : 0
 }
 
-// --------------------------------------------------------------- dispatcher
-// In a combined run the sweep's worker pool starts before the fixture suite,
-// so chart analysis proceeds on worker threads while the (synchronous)
-// fixture loop occupies the main thread. Pool results only render once the
-// promise is awaited — the fixture loop never yields to the event loop — so
-// chart output always lands after the fixture report. -j1 has no pool; the
-// sweep runs inline after fixtures instead.
-let sweepEarly: Promise<number> | undefined
-if (chartTarget !== undefined && chartIsDir && jobs > 1) {
-  sweepEarly = runChartSweep(chartTarget)
-}
-
-const fixtureCode = wantFixtures ? runFixtures() : 0
-
-let chartCode = 0
-if (chartTarget !== undefined) {
-  if (wantFixtures) {
-    console.log()
-    console.log(`${DIM}${"── charts ".padEnd(60, "─")}${RESET}`)
-  }
-  chartCode = chartIsDir
-    ? await (sweepEarly ?? runChartSweep(chartTarget))
-    : runSingleChart(chartTarget)
-}
-
-process.exit(Math.max(fixtureCode, chartCode))
+process.exit(runFixtures())

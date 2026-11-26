@@ -27,8 +27,9 @@ then `corpus diff`). Cases that exceed the
 per-worker heap (`--heap`, `-j`) are retried one at a time with most of the
 machine's memory. A case that still fails is recorded as `{"id", "error"}` and
 skipped by `diff`. `--corpus NAME` picks the corpus; only `corpus/public` is
-committed (see `corpus/README.md`). `./run.py shell tsx engines/typescript/conformance/cli.ts check -- tsx engines/typescript/conformance/cli.ts serve` runs
-the reference through the port protocol and must always agree.
+committed (see `corpus/README.md`). `./run.py check ts` (or `test ts`) runs the
+reference engine through the port protocol (`conformance serve`, which takes `-j` and
+`--heap` like `reference`); it must always agree.
 
 `./run.py test` also checks `analyzeCounts` in every engine (`counts-ts`,
 `counts-<port>`): its counts must equal the reference's counts for every case.

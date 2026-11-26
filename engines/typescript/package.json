@@ -28,10 +28,6 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "parity": "tsx tests/cli.ts",
-    "conform": "tsx conformance/cli.ts",
-    "test": "tsx tests/cli.ts",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tests/tsconfig.json",
     "build": "node build.mjs",
     "prepare": "node build.mjs"
   },

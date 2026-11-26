@@ -2,6 +2,8 @@ import { Worker } from "node:worker_threads"
 
 export interface PoolResult {
   idx: number
+  /** the case line the result is for */
+  input: string
   line: string
 }
 
@@ -20,7 +22,7 @@ export async function* mapInWorkers(
   let busy = 0
   let exhausted = false
 
-  const feed = async (w: Worker, job: { current?: PoolResult }) => {
+  const feed = async (w: Worker, job: { current?: { idx: number; line: string } }) => {
     const item = exhausted ? undefined : await source.next()
     if (!item || item.done) {
       exhausted = true
@@ -37,18 +39,18 @@ export async function* mapInWorkers(
       resourceLimits: { maxOldGenerationSizeMb: heapMb },
       workerData,
     })
-    const job: { current?: PoolResult } = {}
+    const job: { current?: { idx: number; line: string } } = {}
     workers.add(w)
-    w.on("message", (msg: PoolResult) => {
+    w.on("message", (msg: { idx: number; line: string }) => {
       busy--
-      done.push(msg)
+      done.push({ idx: msg.idx, input: job.current!.line, line: msg.line })
       void feed(w, job).finally(() => wake?.())
     })
     w.on("error", err => {
       workers.delete(w)
       if (job.current) {
         busy--
-        done.push({ idx: job.current.idx, line: onFailure(job.current.line, err) })
+        done.push({ idx: job.current.idx, input: job.current.line, line: onFailure(job.current.line, err) })
       }
       void w.terminate()
       if (!exhausted) spawn()

@@ -8,7 +8,7 @@ import { computeCounts, computeReference, Case, CaseNote, Result } from "./forma
 import { compareCountResults, compareResults } from "./compare"
 import { compareDescriptions, describe } from "./describe"
 import { lineReader, lineWriter, readLines, readRecords, writeLines } from "./ndjson"
-import { mapInWorkers } from "./pool"
+import { mapInWorkers, PoolResult } from "./pool"
 import { createProgress, Progress } from "../tests/progress"
 
 // import.meta.dirname: node >= 20.11, the minimum in run.py's dependencies(); keep in sync
@@ -32,8 +32,9 @@ const usage = `usage:
       run the TS engine over the cases (default out: .results/<corpus>/reference.ndjson.gz) with
       computeBatch(), compute() with --incremental or analyzeCounts() with --counts;
       a case that fails or exceeds the per-worker heap is recorded as an error
-  conformance serve [--incremental] [--counts]
-      the TS engine as a port: cases on stdin, results on stdout
+  conformance serve [-j N] [--heap MB] [--incremental] [--counts]
+      the TS engine as a port: cases on stdin, results on stdout in completion order,
+      computed like reference
   conformance check [--in FILE] [--ref FILE] [--out FILE] [--sample N] [--limit N] [--counts] -- <command...>
       run a port over the cases and diff it against the reference; with --counts,
       run it with --counts (analyzeCounts) and compare only noPath and the counts
@@ -171,30 +172,42 @@ function failedCase(line: string, err: Error): string {
 
 const isFailure = (line: string) => line.includes('"error":')
 
-async function reference(cases: Cases, out: string, jobs: number, heapMb: number, batch: boolean, counts = false) {
+interface ComputeOptions {
+  jobs: number
+  heapMb: number
+  batch: boolean
+  counts: boolean
+}
+
+// results in completion order; a case that fails or exceeds the per-worker heap is retried at the
+// end, one at a time with most of the machine's memory
+async function* computeCases(cases: AsyncIterable<string>, { jobs, heapMb, batch, counts }: ComputeOptions) {
+  const failed: PoolResult[] = []
+  for await (const r of mapInWorkers(cases, jobs, heapMb, { batch, counts }, failedCase)) {
+    if (isFailure(r.line)) failed.push(r)
+    else yield r
+  }
+  if (!failed.length) return
+  console.error(`retrying ${failed.length} failed cases one at a time`)
+  const fullHeapMb = Math.floor((os.totalmem() * 0.7) / 2 ** 20)
+  async function* inputs() {
+    yield* failed.map(r => r.input)
+  }
+  for await (const r of mapInWorkers(inputs(), 1, fullHeapMb, { batch, counts }, failedCase)) {
+    yield { ...r, idx: failed[r.idx].idx }
+  }
+}
+
+async function reference(cases: Cases, out: string, options: ComputeOptions) {
   const started = Date.now()
   const lines: string[] = []
   let count = 0
-  const progress = caseProgress(counts ? "counts" : "reference", cases)
-  for await (const r of mapInWorkers(cases(), jobs, heapMb, { batch, counts }, failedCase)) {
+  const progress = caseProgress(options.counts ? "counts" : "reference", cases)
+  for await (const r of computeCases(cases(), options)) {
     lines[r.idx] = r.line
     progress.update(++count)
   }
   progress.clear()
-
-  const retry = lines.flatMap((line, i) => (isFailure(line) ? [i] : []))
-  if (retry.length) {
-    console.error(`retrying ${retry.length} failed cases one at a time`)
-    const wanted = new Set(retry)
-    async function* retryLines() {
-      let i = 0
-      for await (const line of cases()) if (wanted.has(i++)) yield line
-    }
-    const fullHeapMb = Math.floor((os.totalmem() * 0.7) / 2 ** 20)
-    for await (const r of mapInWorkers(retryLines(), 1, fullHeapMb, { batch, counts }, failedCase)) {
-      lines[retry[r.idx]] = r.line
-    }
-  }
 
   const writer = writeLines(out)
   for (const line of lines) {
@@ -207,13 +220,12 @@ async function reference(cases: Cases, out: string, jobs: number, heapMb: number
   console.error(`${lines.length} results -> ${out} in ${secs}s, ${failed} failed`)
 }
 
-async function serve(batch: boolean, counts: boolean) {
+async function serve(options: ComputeOptions) {
   const out = lineWriter(process.stdout)
-  for await (const line of lineReader(process.stdin)) {
-    if (!line) continue
-    const c = JSON.parse(line) as Case
-    await out.write(JSON.stringify(counts ? computeCounts(c) : computeReference(c, batch)))
+  const cases = async function* () {
+    for await (const line of lineReader(process.stdin)) if (line) yield line
   }
+  for await (const r of computeCases(cases(), options)) await out.write(r.line)
   await out.close()
 }
 
@@ -341,15 +353,21 @@ async function main() {
   const limit = Number(values.limit)
   const jobs = Number(values.jobs)
   const sample = values.sample === undefined ? undefined : await sampleIds(values.in!, Number(values.sample))
+  const compute: ComputeOptions = {
+    jobs,
+    heapMb: Number(values.heap ?? defaultHeapMb(jobs)),
+    batch: !values.incremental,
+    counts: !!values.counts,
+  }
 
   switch (values.help ? undefined : sub) {
     case "extract":
       if (!rest.length) break
       return extract(rest, values.out ?? defaults.inputs, values["steps-type"]!)
     case "reference":
-      return reference(sampledCases(values.in!, sample), values.out ?? defaults.reference, jobs, Number(values.heap ?? defaultHeapMb(jobs)), !values.incremental, !!values.counts)
+      return reference(sampledCases(values.in!, sample), values.out ?? defaults.reference, compute)
     case "serve":
-      return serve(!values.incremental, !!values.counts)
+      return serve(compute)
     case "check": {
       if (!command.length) break
       const out = values.out ?? path.join(resultsDir, `${path.basename(path.dirname(command[0]))}${values.counts ? "-counts" : ""}.ndjson.gz`)

@@ -1,4 +1,4 @@
-// Minimal .ssc/.sm loader for the parity harness: notes, BPMS/STOPS/DELAYS/WARPS
+// Minimal .ssc/.sm loader for conformance extract: notes, BPMS/STOPS/DELAYS/WARPS
 // timing, and SMEditor's #PARITY manual foot annotations. Not a general
 // simfile parser -- just enough to feed the engine the same (beat, second,
 // col, type) rows SMEditor would.
@@ -9,17 +9,11 @@ import { chartHash } from "./chartHash"
 import { FixtureNote } from "./dsl"
 
 export interface LoadedChart {
-  title: string
-  chartName: string
   difficulty: string
   stepsType: string
   /** GrooveStats chart hash (chartHash.ts) */
   hash: string
   notes: FixtureNote[]
-  /** number of notes carrying a manual parity override */
-  overrideCount: number
-  /** number of notes with #PARITYGOLDEN feet (applied as overrides) */
-  goldenCount: number
   lastBeat: number
   warnings: string[]
 }
@@ -110,7 +104,7 @@ function quantize(beat: number): number {
   return 192
 }
 
-export function smToSsc(raw: string): string {
+function smToSsc(raw: string): string {
   raw = raw.replace(/\/\/[^\n]*/g, "")
   let out = ""
   const re = /#([^:;]+):([^;]*);/g
@@ -161,40 +155,6 @@ export function loadSimfileCharts(path: string, stepsType = "dance-single"): Loa
   const { header, charts } = parseSimfile(path)
   const candidates = charts.filter(c => c["STEPSTYPE"] === stepsType)
   return candidates.map(chart => buildChart(path, header, candidates, chart, stepsType, []))
-}
-
-export function loadSSC(
-  path: string,
-  opts: { difficulty?: string; stepsType?: string } = {}
-): LoadedChart {
-  const { header, charts } = parseSimfile(path)
-  const warnings: string[] = []
-  if (charts.length === 0) throw new Error(`${path}: no charts`)
-
-  const stepsType = opts.stepsType ?? "dance-single"
-  const candidates = charts.filter(c => c["STEPSTYPE"] === stepsType)
-  if (candidates.length === 0) {
-    throw new Error(
-      `${path}: no ${stepsType} charts (found: ${charts.map(c => c["STEPSTYPE"]).join(", ")})`
-    )
-  }
-  let chart = candidates[0]
-  if (opts.difficulty) {
-    const byDiff = candidates.find(
-      c => c["DIFFICULTY"]?.toLowerCase() === opts.difficulty!.toLowerCase()
-    )
-    if (!byDiff) {
-      throw new Error(
-        `${path}: no ${opts.difficulty} chart (available: ${candidates.map(c => c["DIFFICULTY"]).join(", ")})`
-      )
-    }
-    chart = byDiff
-  } else if (candidates.length > 1) {
-    warnings.push(
-      `multiple ${stepsType} charts; using ${chart["DIFFICULTY"]} (pass --difficulty to select: ${candidates.map(c => c["DIFFICULTY"]).join(", ")})`
-    )
-  }
-  return buildChart(path, header, candidates, chart, stepsType, warnings)
 }
 
 function buildChart(
@@ -341,35 +301,6 @@ function buildChart(
     return count
   }
 
-  // Golden parity: one foot code (L l R r / .) per non-mine note in
-  // notedata order — the complete verified assignment for golden charts.
-  // Applied as part-level overrides; takes precedence over sparse overrides.
-  let goldenCount = 0
-  if (chart["PARITYGOLDEN"]) {
-    const chars = chart["PARITYGOLDEN"].trim()
-    const GOLDEN_FEET: Record<string, number> = { L: 1, l: 2, R: 3, r: 4 }
-    let idx = 0
-    for (const note of notes) {
-      if (note.type === "Mine") continue
-      const c = chars[idx++]
-      if (c === undefined) {
-        warnings.push("#PARITYGOLDEN shorter than notedata; truncated")
-        break
-      }
-      if (GOLDEN_FEET[c] !== undefined) {
-        // preserve holdOverrides: golden encodes per-note feet only, not
-        // mid-hold takeovers
-        note.parity = { ...note.parity, override: GOLDEN_FEET[c] }
-        goldenCount++
-      }
-    }
-    if (idx < chars.length) {
-      warnings.push("#PARITYGOLDEN longer than notedata; chart may have changed since it was saved")
-    }
-  }
-
-  // Sparse manual overrides overlay golden (they are the newer human input);
-  // re-running --write-golden bakes them into a refreshed #PARITYGOLDEN.
   let overrideCount = 0
   if (chart["PARITY"]) {
     try {
@@ -402,47 +333,11 @@ function buildChart(
   const lastBeat = Math.max(0, ...notes.map(n => n.beat + (n.hold ?? 0)))
 
   return {
-    title: header["TITLE"] ?? path,
-    chartName: chart["CHARTNAME"] ?? "",
     difficulty: chart["DIFFICULTY"] ?? "?",
     stepsType,
     hash: chartHash(chart["NOTES"] ?? "", chart["BPMS"] || header["BPMS"] || ""),
     notes,
-    overrideCount,
-    goldenCount,
     lastBeat,
     warnings,
   }
-}
-
-/**
- * Writes/replaces #PARITYGOLDEN in an .ssc from an engine run's labels.
- * Single-chart files only (property placement is per-NOTEDATA section).
- */
-export function writeGolden(
-  path: string,
-  notes: FixtureNote[],
-  feet: Map<string, number>
-): number {
-  let content = fs.readFileSync(path, "utf8")
-  if ((content.match(/#NOTEDATA/g) ?? []).length > 1) {
-    throw new Error("writeGolden supports single-chart files only")
-  }
-  const LABELS = [".", "L", "l", "R", "r"]
-  let golden = ""
-  let count = 0
-  for (const note of notes) {
-    if (note.type === "Mine") continue
-    const foot = feet.get(note.beat.toFixed(3) + "-" + note.col)
-    if (foot !== undefined && foot > 0) {
-      golden += LABELS[foot]
-      count++
-    } else {
-      golden += "."
-    }
-  }
-  content = content.replace(/#PARITYGOLDEN:[^;]*;\n?/g, "")
-  content = content.replace("#NOTES:", `#PARITYGOLDEN:${golden};\n#NOTES:`)
-  fs.writeFileSync(path, content)
-  return count
 }

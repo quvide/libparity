@@ -3,7 +3,7 @@
 Each corpus is a directory here holding one `inputs.ndjson.gz`: one JSON line per chart with the
 notes the engines read (`id`, `hash`, `stepsType`, `notes`). `run.py --corpus NAME` (or
 `LIBPARITY_CORPUS=NAME`) picks `corpus/NAME/`; the default is `public`. What is computed from a
-corpus (the reference, port results, samples) goes to `.results/NAME/`, and `./run.py corpus list`
+corpus (the reference and port results) goes to `.results/NAME/`, and `./run.py corpus list`
 shows what exists.
 
 `hash` is the GrooveStats chart hash (the one Simply Love, ITGmania and ArrowCloud use), so a
@@ -33,7 +33,7 @@ Then build a corpus from your own charts and use it the same way:
 ```shell
 ./run.py --corpus local corpus extract ~/ITGmania/Songs
 ./run.py --corpus local corpus reference -j 6
-./run.py --corpus local corpus sample      # quick check: 300 charts against the reference
+./run.py --corpus local check ts --sample 300  # quick check: 300 charts against the reference
 ./run.py --corpus local test
 ```
 
