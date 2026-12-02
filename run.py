@@ -251,6 +251,10 @@ def fixtures_step(args: Sequence[str] = ()) -> tuple[str, list[str]]:
     return "fixtures", ["tsx", str(PARITY_CLI), *args]
 
 
+def simfile_step() -> tuple[str, list[str]]:
+    return "simfile", ["tsx", str(TS / "tests" / "simfile.ts")]
+
+
 def port_command(port: str, jobs: str | None) -> list[str]:
     jobs_args = ["-j", jobs] if jobs else []
     if port == REFERENCE_PORT:
@@ -292,7 +296,7 @@ def cmd_test(ns: argparse.Namespace, rest: list[str]) -> int:
     ports = ports_arg(ns.ports)
     native = [p for p in ports if p != REFERENCE_PORT]
     corpus = ready_corpus(ns, reference=True)
-    steps = [typecheck_step(), fixtures_step(), counts_step(corpus, REFERENCE_PORT, ns.jobs),
+    steps = [typecheck_step(), fixtures_step(), simfile_step(), counts_step(corpus, REFERENCE_PORT, ns.jobs),
              *(api_step(p) for p in native), *(check_step(corpus, p, ns.jobs) for p in ports),
              *(counts_step(corpus, p, ns.jobs) for p in native)]
     failed = 0
@@ -359,6 +363,10 @@ def cmd_deps(ns: argparse.Namespace, rest: list[str]) -> int:
 
 def cmd_typecheck(ns: argparse.Namespace, rest: list[str]) -> int:
     return run(*typecheck_step())
+
+
+def cmd_simfile(ns: argparse.Namespace, rest: list[str]) -> int:
+    return run(*simfile_step())
 
 
 def cmd_fixtures(ns: argparse.Namespace, rest: list[str]) -> int:
@@ -473,13 +481,14 @@ def build_parser() -> argparse.ArgumentParser:
                 sub.add_argument(flag, action="store_true", help=flag_help)
         return sub
 
-    test = command(commands, "test", cmd_test, "typecheck, fixtures and every port check, one line each")
+    test = command(commands, "test", cmd_test, "typecheck, fixtures, simfile loader and every port check, one line each")
     test.add_argument("ports", nargs="*", metavar="port", help=f"{ports} or {reference_port}; default all")
     test.add_argument("-j", "--jobs", help="worker count for the ports")
 
     command(commands, "deps", cmd_deps, "check the tools native runs need and print their versions")
     command(commands, "typecheck", cmd_typecheck, "type-check the TypeScript engine and tools")
     command(commands, "fixtures", cmd_fixtures, "run the fixture suite (options: fixtures --help)", passthrough=True)
+    command(commands, "simfile", cmd_simfile, "check libparity/simfile against ITGmania's loaders on the edge-case simfiles")
 
     check = command(commands, "check", cmd_check, "run a port over the corpus and diff it against the reference",
                     forward=("--in", "--ref", "--out", "--sample", "--limit", "--counts"))

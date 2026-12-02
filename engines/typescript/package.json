@@ -19,7 +19,24 @@
         "default": "./dist/cjs/index.js"
       }
     },
+    "./simfile": {
+      "import": {
+        "types": "./dist/esm/simfile.d.ts",
+        "default": "./dist/esm/simfile.js"
+      },
+      "require": {
+        "types": "./dist/cjs/simfile.d.ts",
+        "default": "./dist/cjs/simfile.js"
+      }
+    },
     "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "simfile": [
+        "./dist/cjs/simfile.d.ts"
+      ]
+    }
   },
   "files": [
     "dist",

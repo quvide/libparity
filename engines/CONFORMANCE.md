@@ -10,7 +10,7 @@ when it produces the same result as the reference for every case in the corpus.
 ./run.py check rust                          # build and run engines/rust/run, diff against the reference
 ./run.py --corpus local corpus extract ~/Songs ~/MorePacks  # corpus/local/inputs.ndjson.gz
 ./run.py corpus diff expected.ndjson actual.ndjson  # diff two result files
-./run.py test                                # typecheck, fixtures, every port's API and corpus check, counts checks
+./run.py test                                # typecheck, fixtures, simfile loader, every port's API and corpus check, counts checks
 ```
 
 `./run.py -h` lists the commands. They use the host's toolchains;

@@ -16,6 +16,9 @@ Out of scope:
 
 - Parsing simfiles and computing timing. The consumer supplies each note's time in
   seconds (see [Timing](#timing)).
+  The TypeScript package also ships the corpus's own .ssc/.sm loader as
+  `libparity/simfile`, for consumers without a timing engine. It loads and times charts
+  the way ITGmania does; it is not part of this interface and the ports do not have it.
 - Rendering and localisation. Codes come with English names and descriptions as
   defaults (see [Enumerations](#enumerations)); clients own any other text.
 - Searching for alternative foot paths, editing weights, debug graphs. These are
