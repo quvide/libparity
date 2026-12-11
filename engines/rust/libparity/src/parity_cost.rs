@@ -5,7 +5,7 @@ use crate::parity_data_types::{
     LEFT_TOE, NONE, OTHER_PART_OF_FOOT, RIGHT_HEEL, RIGHT_TOE,
 };
 use crate::parity_utils::{
-    get_player_angle, is_planted_jump, is_stepjump, jump_repress, mine_forces_footswitch, Repress,
+    cost_gap, get_player_angle, is_planted_jump, is_stepjump, jump_repress, mine_forces_footswitch, Repress,
     REVERSAL_WINDOW,
 };
 use crate::stage_layouts::StageLayout;
@@ -72,6 +72,9 @@ const BRACKET_TAP_JACK_WINDOW: f64 = 0.0;
 const DOUBLESTEP_BASE_TIME: f64 = 0.25;
 const CROSSED_DOUBLESTEP_FACTOR: f64 = 2.0;
 const JACK_DOUBLESTEP_FACTOR: f64 = 2.0;
+// A doublestep under a hold is free only above this gap (8ths below
+// 200 BPM); faster runs under a hold are what the holding foot's bracket
+// taps replace.
 const HOLD_DOUBLESTEP_FREE_TIME: f64 = 0.15;
 
 const SLOW_BRACKET_THRESHOLD: f64 = 0.15;
@@ -104,7 +107,7 @@ impl ParityCostCalculator {
     ) -> Costs {
         let last_row = if row_index > 0 { rows.get(row_index - 1) } else { None };
         let row = &rows[row_index];
-        let mut elapsed_time = result_state.second - initial_state.second;
+        let mut elapsed_time = cost_gap(result_state.second - initial_state.second);
         if row_index == 0 {
             elapsed_time = 1.0;
         }
@@ -399,7 +402,7 @@ impl ParityCostCalculator {
             let last_row = last_row.expect("doublestep without a previous row");
             for i in 0..self.layout.layout.len() {
                 let hold = last_row.holds[i];
-                if hold.is_some() && !last_row.has_hold_tail(i) && elapsed_time >= HOLD_DOUBLESTEP_FREE_TIME {
+                if hold.is_some() && !last_row.has_hold_tail(i) && elapsed_time > HOLD_DOUBLESTEP_FREE_TIME {
                     return 0.0;
                 }
             }
@@ -741,7 +744,7 @@ impl ParityCostCalculator {
                     && last_row.holds[c as usize].is_some_and(|h| h.note_type == NoteType::Roll)
                     && last_row.notes[c as usize].is_none()
                 {
-                    foot_time += (last_row.second - row_before.second) / 2.0;
+                    foot_time += cost_gap(last_row.second - row_before.second) / 2.0;
                 }
             }
 

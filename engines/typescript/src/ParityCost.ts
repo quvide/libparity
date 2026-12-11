@@ -8,7 +8,7 @@ import {
   PlacementData,
   Row,
 } from "./ParityDataTypes.js"
-import { REVERSAL_WINDOW, getPlayerAngle, isPlantedJump, isStepjump, jumpRepress, mineForcesFootswitch } from "./ParityUtils.js"
+import { REVERSAL_WINDOW, costGap, getPlayerAngle, isPlantedJump, isStepjump, jumpRepress, mineForcesFootswitch } from "./ParityUtils.js"
 
 import { STAGE_LAYOUTS, StageLayout } from "./StageLayouts.js"
 
@@ -41,7 +41,7 @@ export class ParityCostCalculator {
   ): { [id: string]: number } {
     const lastRow = rows[rowIndex - 1]
     const row = rows[rowIndex]
-    let elapsedTime = resultState.second - initialState.second
+    let elapsedTime = costGap(resultState.second - initialState.second)
     if (rowIndex == 0) {
       elapsedTime = 1
     }
@@ -435,7 +435,7 @@ export class ParityCostCalculator {
   private DoublestepBaseTime = 0.25
   private CrossedDoublestepFactor = 2
   private JackDoublestepFactor = 2
-  // A doublestep under a hold is free only at or above this gap (8ths below
+  // A doublestep under a hold is free only above this gap (8ths below
   // 200 BPM); faster runs under a hold are what the holding foot's bracket
   // taps replace.
   private HoldDoublestepFreeTime = 0.15
@@ -458,7 +458,7 @@ export class ParityCostCalculator {
         // hold head instead of bracketing), so it earns no carve-out.
         // ...and only at a comfortable speed: a fast doublestep run under a
         // hold is what players avoid by bracket-tapping with the holding foot.
-        if (hold && !lastRow.holdTails.has(i) && elapsedTime >= this.HoldDoublestepFreeTime) {
+        if (hold && !lastRow.holdTails.has(i) && elapsedTime > this.HoldDoublestepFreeTime) {
           return 0
         }
       }
@@ -962,7 +962,7 @@ export class ParityCostCalculator {
           lastRow.holds[c]?.type == "Roll" &&
           !lastRow.notes[c]
         ) {
-          footTime += (lastRow.second - rowBefore.second) / 2
+          footTime += costGap(lastRow.second - rowBefore.second) / 2
         }
       }
 

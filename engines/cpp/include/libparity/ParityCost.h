@@ -105,6 +105,9 @@ class ParityCostCalculator {
   double DoublestepBaseTime = 0.25;
   double CrossedDoublestepFactor = 2;
   double JackDoublestepFactor = 2;
+  // A doublestep under a hold is free only above this gap (8ths below
+  // 200 BPM); faster runs under a hold are what the holding foot's bracket
+  // taps replace.
   double HoldDoublestepFreeTime = 0.15;
 
   double slowBracketThreshold = 0.15;

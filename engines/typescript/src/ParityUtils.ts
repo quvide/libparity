@@ -11,6 +11,17 @@ import {
 /** two times closer than this are the same row */
 export const SECOND_EPSILON = 0.0005
 
+// A consumer's seconds are rounded, often to 32-bit floats, so gaps that are
+// the same note value at the same tempo differ in their last digits. Costs
+// see the gap between two rows rounded to the millisecond: equal gaps are
+// then exactly equal, paths that should tie do tie (compareStates decides),
+// and a gap that sits on a time limit falls on the same side every time.
+// Time limits outside the costs (labels, the rotation memory) compare with
+// SECOND_EPSILON of slack for the same reason.
+export function costGap(seconds: number): number {
+  return Math.floor(seconds * 1000 + 0.5) / 1000
+}
+
 // Beats within 1/96 are the same row for annotation purposes (charts are
 // quantized to 1/48; half of that absorbs float drift).
 export const HOLD_OVERRIDE_EPSILON = 1 / 96
@@ -56,7 +67,7 @@ export function isStepjump(rows: Row[], idx: number) {
   const panels = noteColumns(jump)
   if (panels.length != 2) return false
   const sharesPanel = (row: Row | undefined) => {
-    if (!row || Math.abs(row.second - jump.second) > StepjumpMaxGap) return false
+    if (!row || Math.abs(row.second - jump.second) > StepjumpMaxGap + SECOND_EPSILON) return false
     const cols = noteColumns(row)
     return cols.length == 1 && panels.includes(cols[0])
   }
@@ -105,7 +116,7 @@ export function isPlantedJump(
   resultState: ParityState,
   elapsedTime: number
 ): boolean {
-  if (elapsedTime > StepjumpMaxGap || noteColumns(row).length != 2) return false
+  if (elapsedTime > StepjumpMaxGap + SECOND_EPSILON || noteColumns(row).length != 2) return false
   const l = jumpRepress(initialState, resultState, Foot.LEFT_HEEL) != null
   const r = jumpRepress(initialState, resultState, Foot.RIGHT_HEEL) != null
   return l != r
@@ -162,6 +173,6 @@ export const HOLD_RELEASE_WINDOW = 0.32
 export const ROLL_RELEASE_WINDOW = 0.35
 export function mineForcesFootswitch(data: PlacementData, row: Row, elapsedTime: number): boolean {
   if (!data.leftJack && !data.rightJack) return false
-  if (elapsedTime >= MINE_FOOTSWITCH_MAX_GAP) return false
+  if (elapsedTime >= MINE_FOOTSWITCH_MAX_GAP - SECOND_EPSILON) return false
   return row.mines.some(x => x !== undefined) || row.fakeMines.some(x => x !== undefined)
 }

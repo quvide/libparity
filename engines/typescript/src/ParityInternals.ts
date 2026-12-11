@@ -1618,7 +1618,7 @@ export class ParityInternals {
       resultState.lastTurnEnd = resultState.second
     }
     // forgotten once out of the window, so it does not split graph states
-    if (resultState.second - resultState.lastTurnEnd >= REVERSAL_WINDOW) {
+    if (resultState.second - resultState.lastTurnEnd >= REVERSAL_WINDOW - SECOND_EPSILON) {
       resultState.lastTurn = Facing.Forward
       resultState.lastTurnEnd = -Infinity
     }

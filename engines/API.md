@@ -76,11 +76,13 @@ note and receive the same foot.
 
 `second` must be consistent within a chart: monotonic in beat outside warps, and
 excluding the global offset and music rate, so results don't depend on player
-preferences. The engine uses time differences between rows in its cost model, so two
-consumers that compute seconds differently (float vs double, different timing
-code) can get different results on charts that sit near a threshold or between two
-paths of equal cost. Results are only guaranteed to match the reference when the
-seconds match the reference's seconds bit for bit.
+preferences. The engine uses time differences between rows in its cost model. To
+absorb small differences between consumers' seconds (float vs double, different timing
+code), costs see the gap between two rows rounded to the millisecond, and time limits
+outside the costs compare with 0.5 ms of slack. Differences well under a millisecond
+then rarely change the result, but they still can where a gap rounds the other way.
+Results are only guaranteed to match the reference when the seconds match the
+reference's seconds bit for bit.
 
 ## Output: Counts
 

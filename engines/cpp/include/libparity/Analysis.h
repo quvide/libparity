@@ -18,7 +18,7 @@ namespace parity {
 
 // Bumped whenever the engine's output on the conformance corpus changes.
 // Every port declares the same value; consumers store it next to derived data.
-constexpr int ENGINE_VERSION = 1;
+constexpr int ENGINE_VERSION = 2;
 
 struct AnalysisRow {
   double beat;

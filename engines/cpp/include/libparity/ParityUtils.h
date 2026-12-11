@@ -10,6 +10,15 @@ namespace parity {
 // two times closer than this are the same row
 constexpr double SECOND_EPSILON = 0.0005;
 
+// A consumer's seconds are rounded, often to 32-bit floats, so gaps that are
+// the same note value at the same tempo differ in their last digits. Costs
+// see the gap between two rows rounded to the millisecond: equal gaps are
+// then exactly equal, paths that should tie do tie (compareStates decides),
+// and a gap that sits on a time limit falls on the same side every time.
+// Time limits outside the costs (labels, the rotation memory) compare with
+// SECOND_EPSILON of slack for the same reason.
+double costGap(double seconds);
+
 // Beats within 1/96 are the same row for annotation purposes.
 constexpr double HOLD_OVERRIDE_EPSILON = 1.0 / 96;
 

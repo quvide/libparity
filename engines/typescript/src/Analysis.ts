@@ -8,7 +8,7 @@ import { STAGE_LAYOUTS, StageLayout } from "./StageLayouts.js"
  * Bumped whenever the engine's output on the conformance corpus changes.
  * Every port declares the same value; consumers store it next to derived data.
  */
-export const ENGINE_VERSION = 1
+export const ENGINE_VERSION = 2
 
 export const TECH_CATEGORY_COUNT = TechCategory.MineDodges + 1
 export const TECH_ERROR_COUNT = TechErrors.Ambiguous + 1

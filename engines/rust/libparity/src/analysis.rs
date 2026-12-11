@@ -9,7 +9,7 @@ use crate::stage_layouts::{self, StageLayout};
 
 /// Bumped whenever the engine's output on the conformance corpus changes.
 /// Every port declares the same value; consumers store it next to derived data.
-pub const ENGINE_VERSION: u32 = 1;
+pub const ENGINE_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnalysisRow {

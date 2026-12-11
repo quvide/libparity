@@ -1013,7 +1013,7 @@ impl<'a> ParityInternals<'a> {
             result_state.last_turn_end = result_state.second;
         }
         // forgotten once out of the window, so it does not split graph states
-        if result_state.second - result_state.last_turn_end >= REVERSAL_WINDOW {
+        if result_state.second - result_state.last_turn_end >= REVERSAL_WINDOW - SECOND_EPSILON {
             result_state.last_turn = facing::FORWARD;
             result_state.last_turn_end = f64::NEG_INFINITY;
         }

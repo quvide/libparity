@@ -6,6 +6,8 @@
 
 namespace parity {
 
+double costGap(double seconds) { return std::floor(seconds * 1000 + 0.5) / 1000; }
+
 FootOverride holdOverrideAt(const NotedataEntry& hold, double beat) {
   const auto& list = hold.holdOverrides;
   if (list.empty()) return FOOT_OVERRIDE_UNDEFINED;
@@ -46,7 +48,7 @@ bool isStepjump(const Rows& rows, int idx) {
   auto sharesPanel = [&](int i) {
     if (i < 0 || i >= static_cast<int>(rows.size())) return false;
     const Row& row = rows[i];
-    if (std::fabs(row.second - jump.second) > StepjumpMaxGap) return false;
+    if (std::fabs(row.second - jump.second) > StepjumpMaxGap + SECOND_EPSILON) return false;
     const NoteColumns cols = noteColumns(row);
     return cols.length == 1 && panels.includes(cols.cols[0]);
   };
@@ -87,7 +89,7 @@ JumpRepress jumpRepress(const ParityState& initialState,
 
 bool isPlantedJump(const Row& row, const ParityState& initialState,
                    const ParityState& resultState, double elapsedTime) {
-  if (elapsedTime > StepjumpMaxGap || noteColumns(row).length != 2) return false;
+  if (elapsedTime > StepjumpMaxGap + SECOND_EPSILON || noteColumns(row).length != 2) return false;
   const bool l = jumpRepress(initialState, resultState, Foot::LEFT_HEEL) !=
                  JumpRepress::None;
   const bool r = jumpRepress(initialState, resultState, Foot::RIGHT_HEEL) !=
@@ -124,7 +126,7 @@ double getPlayerAngle(Pos left, Pos right) {
 bool mineForcesFootswitch(const PlacementData& data, const Row& row,
                           double elapsedTime) {
   if (!data.leftJack && !data.rightJack) return false;
-  if (elapsedTime >= MINE_FOOTSWITCH_MAX_GAP) return false;
+  if (elapsedTime >= MINE_FOOTSWITCH_MAX_GAP - SECOND_EPSILON) return false;
   for (int c = 0; c < MAX_COLUMNS; c++)
     if (row.mines[c].has || row.fakeMines[c].has) return true;
   return false;

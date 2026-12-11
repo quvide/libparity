@@ -21,7 +21,7 @@ ActionCosts ParityCostCalculator::getActionCost(const ParityState& initialState,
                                                 int rowIndex) const {
   const Row* lastRow = rowIndex > 0 ? &rows[rowIndex - 1] : nullptr;
   const Row& row = rows[rowIndex];
-  double elapsedTime = resultState.second - initialState.second;
+  double elapsedTime = costGap(resultState.second - initialState.second);
   if (rowIndex == 0) {
     elapsedTime = 1;
   }
@@ -337,7 +337,7 @@ double ParityCostCalculator::calcDoublestepCost(const PlacementData& data,
     // (a doublestep needs a previous move, so lastRow is set)
     for (int i = 0; i < static_cast<int>(layout->layout.size()); i++) {
       const NotedataEntry* hold = lastRow->holds[i];
-      if (hold && !lastRow->hasHoldTail(i) && elapsedTime >= HoldDoublestepFreeTime) {
+      if (hold && !lastRow->hasHoldTail(i) && elapsedTime > HoldDoublestepFreeTime) {
         return 0;
       }
     }
@@ -674,7 +674,7 @@ double ParityCostCalculator::calcDistanceCost(const PlacementData& data,
       const int c = init.footColumns[foot];
       if (init.movedFeet.has(foot) && c != -1 && lastRow->holds[c] != nullptr &&
           lastRow->holds[c]->type == NoteType::Roll && lastRow->notes[c] == nullptr) {
-        footTime += (lastRow->second - rowBefore->second) / 2;
+        footTime += costGap(lastRow->second - rowBefore->second) / 2;
       }
     }
 

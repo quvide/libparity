@@ -7,6 +7,17 @@ use crate::parity_data_types::{
 /// two times closer than this are the same row
 pub const SECOND_EPSILON: f64 = 0.0005;
 
+// A consumer's seconds are rounded, often to 32-bit floats, so gaps that are
+// the same note value at the same tempo differ in their last digits. Costs
+// see the gap between two rows rounded to the millisecond: equal gaps are
+// then exactly equal, paths that should tie do tie (compareStates decides),
+// and a gap that sits on a time limit falls on the same side every time.
+// Time limits outside the costs (labels, the rotation memory) compare with
+// SECOND_EPSILON of slack for the same reason.
+pub fn cost_gap(seconds: f64) -> f64 {
+    (seconds * 1000.0 + 0.5).floor() / 1000.0
+}
+
 // Beats within 1/96 are the same row for annotation purposes (charts are
 // quantized to 1/48; half of that absorbs float drift).
 pub const HOLD_OVERRIDE_EPSILON: f64 = 1.0 / 96.0;
@@ -50,7 +61,7 @@ pub fn is_stepjump(rows: &Rows, idx: usize) -> bool {
     }
     let shares_panel = |row: Option<&Row>| {
         let Some(row) = row else { return false };
-        if (row.second - jump.second).abs() > STEPJUMP_MAX_GAP {
+        if (row.second - jump.second).abs() > STEPJUMP_MAX_GAP + SECOND_EPSILON {
             return false;
         }
         let cols = note_columns(row);
@@ -104,7 +115,7 @@ pub fn is_planted_jump(
     result_state: &ParityState,
     elapsed_time: f64,
 ) -> bool {
-    if elapsed_time > STEPJUMP_MAX_GAP || note_columns(row).len() != 2 {
+    if elapsed_time > STEPJUMP_MAX_GAP + SECOND_EPSILON || note_columns(row).len() != 2 {
         return false;
     }
     let l = jump_repress(initial_state, result_state, LEFT_HEEL).is_some();
@@ -146,7 +157,7 @@ pub fn mine_forces_footswitch(data: &PlacementData, row: &Row, elapsed_time: f64
     if !data.left_jack && !data.right_jack {
         return false;
     }
-    if elapsed_time >= MINE_FOOTSWITCH_MAX_GAP {
+    if elapsed_time >= MINE_FOOTSWITCH_MAX_GAP - SECOND_EPSILON {
         return false;
     }
     row.mines.iter().any(|x| x.is_some()) || row.fake_mines.iter().any(|x| x.is_some())
