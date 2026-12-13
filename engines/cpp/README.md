@@ -28,7 +28,12 @@ Set `-DLIBPARITY_BUILD_CONFORM=OFF` to build only the library.
 ## Use
 
 ```cmake
-add_subdirectory(path/to/libparity/engines/cpp libparity)
+include(FetchContent)
+FetchContent_Declare(libparity
+  GIT_REPOSITORY https://github.com/quvide/libparity
+  GIT_TAG <version>
+  SOURCE_SUBDIR engines/cpp)  # CMake 3.18+; with a checkout: add_subdirectory(path/to/libparity/engines/cpp libparity)
+FetchContent_MakeAvailable(libparity)
 target_link_libraries(game PRIVATE libparity::libparity)
 ```
 

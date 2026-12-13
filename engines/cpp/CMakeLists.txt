@@ -1,6 +1,6 @@
 # the cmake minimum and C++17 (cxx_std_17 below) are listed in run.py's dependencies(); keep in sync
 cmake_minimum_required(VERSION 3.14)
-project(libparity CXX)
+project(libparity VERSION 0.1.0 LANGUAGES CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(LIBPARITY_TOP_LEVEL ON)

@@ -28,7 +28,7 @@ cargo test --release
 ## Use
 
 ```toml
-libparity = { git = "...", package = "libparity" }  # or path = ".../engines/rust/libparity"
+libparity = { git = "https://github.com/quvide/libparity", tag = "<version>" }
 ```
 
 ```rust

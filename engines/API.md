@@ -209,8 +209,10 @@ so consumers must index by value and not assume a fixed length.
 - `ENGINE_VERSION` is an integer, equal in every engine at the same release. It
   increases whenever any output for the conformance corpus changes. Consumers store
   it next to anything they derive from an Analysis and recompute when it differs.
-- The release version (semver) covers this interface. Adding a field or an
-  enumeration value is minor; removing or renaming one is major.
+- The release version is `major.minor.patch`. Removing or renaming a field or an
+  enumeration value is major. Adding one, a change of `ENGINE_VERSION`, or a change in
+  what `libparity/simfile` returns is minor. Anything else is patch. Before 1.0.0, a
+  minor release may also remove or rename.
 - One release tag covers all engines. Every engine at a tag conforms to the reference
   at that tag.
 

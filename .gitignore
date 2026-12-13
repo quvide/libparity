@@ -7,4 +7,5 @@
 /engines/rust/target/
 /engines/typescript/.tmp-fixture-ssc/
 /engines/typescript/dist/
+/engines/typescript/libparity-*.tgz
 /engines/typescript/node_modules/

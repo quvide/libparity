@@ -28,6 +28,10 @@ Other areas can be considered implementation details and developed with whatever
 This is the reference engine due to quick iteration speed and it being the original implementation.
 Support for SMEditor, ArrowCloud and other web-based projects.
 
+The package also contains `libparity/simfile`, an ITGmania ruleset simfile loader for consumers without a timing implementation of their own.
+It is used internally by the corpus extraction tool, and can also be used by pack indexing type projects.
+A port is not provided as other major implementers already have their own timing engine.
+
 **C++**
 For ITGmania and ArrowVortex support.
 
@@ -48,10 +52,20 @@ For analysis of marathon-length charts, the implementations can operate in a win
 
 ## Versioning
 
-A cache version string is provided that is incremented any time there is a change that affects the reference corpus output.
+A cache version `ENGINE_VERSION` is provided that is incremented any time there is a change that affects the reference corpus output.
 Any implementation should invalidate caches when the version is changed.
 Other changes (such as performance improvements) may be done without incrementing the cache version.
 
+The library version follows `major.minor.patch` versioning where a
+- major may remove APIs
+- minor may add APIs, increment `ENGINE_VERSION`, or change `libparity/simfile` behaviour
+- patch may modify other aspects than the interface.
+
+Additionally, minor versions can also remove APIs before 1.0.0 as the real need of integrations takes shape.
+
+Release are tagged in git, and the manifests of every engine carry the same version.
+Tags should only be created with `./release.py tag <version>`, which runs the checks on the public and local corpus first.
+Pushing the tag publishes a GitHub release with the TypeScript package attached.
 
 ## Running
 

@@ -5,6 +5,11 @@
   "license": "MPL-2.0 AND MIT",
   "type": "module",
   "description": "Foot parity and tech detection engine for 4-panel dance charts",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/quvide/libparity.git",
+    "directory": "engines/typescript"
+  },
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.js",
   "types": "./dist/cjs/index.d.ts",
