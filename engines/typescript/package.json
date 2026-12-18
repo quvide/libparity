@@ -1,7 +1,7 @@
 {
   "name": "libparity",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MPL-2.0 AND MIT",
   "type": "module",
   "description": "Foot parity and tech detection engine for 4-panel dance charts",
