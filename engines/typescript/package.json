@@ -34,12 +34,25 @@
         "default": "./dist/cjs/simfile.js"
       }
     },
+    "./timing": {
+      "import": {
+        "types": "./dist/esm/timing.d.ts",
+        "default": "./dist/esm/timing.js"
+      },
+      "require": {
+        "types": "./dist/cjs/timing.d.ts",
+        "default": "./dist/cjs/timing.js"
+      }
+    },
     "./package.json": "./package.json"
   },
   "typesVersions": {
     "*": {
       "simfile": [
         "./dist/cjs/simfile.d.ts"
+      ],
+      "timing": [
+        "./dist/cjs/timing.d.ts"
       ]
     }
   },

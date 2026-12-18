@@ -16,9 +16,10 @@ Out of scope:
 
 - Parsing simfiles and computing timing. The consumer supplies each note's time in
   seconds (see [Timing](#timing)).
-  The TypeScript package also ships the corpus's own .ssc/.sm loader as
-  `libparity/simfile`, for consumers without a timing engine. It loads and times charts
-  the way ITGmania does; it is not part of this interface and the ports do not have it.
+  The TypeScript package also ships ITGmania's timing as `libparity/timing` (tag values
+  and notes in beats to notes in seconds), for consumers without a timing engine, and
+  the corpus's own .ssc/.sm reader on top of it as `libparity/simfile`. Neither is part
+  of this interface and the ports do not have them.
 - Rendering and localisation. Codes come with English names and descriptions as
   defaults (see [Enumerations](#enumerations)); clients own any other text.
 - Searching for alternative foot paths, editing weights, debug graphs. These are
@@ -211,7 +212,7 @@ so consumers must index by value and not assume a fixed length.
   it next to anything they derive from an Analysis and recompute when it differs.
 - The release version is `major.minor.patch`. Removing or renaming a field or an
   enumeration value is major. Adding one, a change of `ENGINE_VERSION`, or a change in
-  what `libparity/simfile` returns is minor. Anything else is patch. Before 1.0.0, a
+  what `libparity/timing` or `libparity/simfile` returns is minor. Anything else is patch. Before 1.0.0, a
   minor release may also remove or rename.
 - One release tag covers all engines. Every engine at a tag conforms to the reference
   at that tag.
@@ -248,13 +249,35 @@ while recomputing only the rows in the given beat range. The first call must cov
 the whole chart (the default). Its result equals `analyze` on the same notes. Its
 `internals` give the debug data and are unstable.
 
+## TypeScript timing and simfile entry points
+
+Outside the interface above and only in the TypeScript package. They follow ITGmania's loaders
+and `TimingData`; `./run.py simfile` compares them with it.
+
+`libparity/timing`, for a consumer that reads simfiles itself:
+
+| | |
+|---|---|
+| `TIMING_SOURCE_TAGS` | the simfile tags timing reads; the consumer supplies their values as text, per header and per chart |
+| `timingTags(header, chart, format)` | TimingTags: the timing the chart plays with, for `"ssc"` or `"sm"` |
+| `new SimfileTiming(tags)` | beats to seconds for those tags: `secondsAt(beat)`, `isWarped(beat)`, `isFake(beat)`; `bpms` is the `[beat, BPM]` list it uses; `warnings` lists what it had to assume |
+| `timeNotes(notes, timing)` | notes as `{beat, col, type, hold?}` to [input notes](#input-notes) on ITGmania's 48-rows-per-beat grid, with `second`, `warped` and `fake` |
+
+`libparity/simfile` exports all of the above and a reader on top of it:
+
+| | |
+|---|---|
+| `parseSimfile(text, format)` | the header tags and each chart's tags |
+| `effectTags(header, chart, format)` | the chart's `ATTACKS`, `FGCHANGES` and `BGCHANGES` |
+| `parseNotes(notesText, timing, columns?)` | a `NOTES` value to input notes, with warnings for what was dropped |
+
 ## Client coverage
 
 What each known client uses, and what the interface above does not cover yet.
 
 | Client | Engine | Uses | Not covered |
 |---|---|---|---|
-| arrow-cloud | TS | `analyze`, `isSupportedStepsType`, tech codes, counts | — |
+| arrow-cloud | TS | `analyze`, `isSupportedStepsType`, tech codes, counts; `libparity/timing` for its own simfile reader | — |
 | deadsync | Rust | `analyze`, `ENGINE_VERSION`, `feet`, `noteRows`, `rows`, counts | — |
 | ITGmania | C++ | `analyze`, `ENGINE_VERSION`, `feet` and `noteRows` (Lua `whereTheFeetAre`: the feet on the row's notes), `rows`, `stageLayout` (up/down footswitch split) | — |
 | smeditor | TS | `ParitySession`, `footColumns` and `angle` (dancing bot, facing timeline), `stageLayout`, overrides, code tables with their English names and descriptions | — (its debug overlay uses `ParitySession.internals`, as intended) |

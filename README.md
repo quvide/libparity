@@ -28,8 +28,12 @@ Other areas can be considered implementation details and developed with whatever
 This is the reference engine due to quick iteration speed and it being the original implementation.
 Support for SMEditor, ArrowCloud and other web-based projects.
 
-The package also contains `libparity/simfile`, an ITGmania ruleset simfile loader for consumers without a timing implementation of their own.
-It is used internally by the corpus extraction tool, and can also be used by pack indexing type projects.
+The package also contains extra helper packages for working with charts:
+
+- `libparity/timing` for ITGmania's timing rules
+- `libparity/simfile` for ITGmania's simfile parsing rules
+
+They are used internally by the corpus extraction tool, and can also be used by pack indexing type projects.
 A port is not provided as other major implementers already have their own timing engine.
 
 **C++**
@@ -58,7 +62,7 @@ Other changes (such as performance improvements) may be done without incrementin
 
 The library version follows `major.minor.patch` versioning where a
 - major may remove APIs
-- minor may add APIs, increment `ENGINE_VERSION`, or change `libparity/simfile` behaviour
+- minor may add APIs, increment `ENGINE_VERSION`, or change `libparity/timing` or `libparity/simfile` behaviour
 - patch may modify other aspects than the interface.
 
 Additionally, minor versions can also remove APIs before 1.0.0 as the real need of integrations takes shape.
